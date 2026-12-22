@@ -11,6 +11,8 @@ from datetime import datetime, timezone, timedelta
 
 TWSE_STOCKS = "https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL"
 TWSE_INDEX = "https://openapi.twse.com.tw/v1/exchangeReport/MI_INDEX"
+TWSE_WEB = "https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX"
+TWSE_WEB_OLD = "https://www.twse.com.tw/exchangeReport/MI_INDEX"
 TPEX_STOCKS = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes"
 TPEX_BACKUP = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_quotes"  # 備用來源
 KEEP_DAYS = 30
@@ -97,9 +99,70 @@ def row(name, close, change, value):
     return [name.strip(), close, pct, round((value or 0) / 1e6), limit_flag(close, prev)]
 
 
-def main():
-    stocks, dates = {}, set()
+def strip_html(x):
+    return re.sub(r"<[^>]*>", "", str(x)).strip()
 
+
+def twse_tables(j):
+    """相容新舊兩種格式：tables:[{fields,data}] 或 fields1/data1…"""
+    if isinstance(j.get("tables"), list):
+        for t in j["tables"]:
+            if isinstance(t, dict) and t.get("fields") and t.get("data"):
+                yield t["fields"], t["data"]
+    for k, v in j.items():
+        m = re.match(r"^fields(\d+)$", k)
+        if m and j.get("data" + m.group(1)):
+            yield v, j["data" + m.group(1)]
+
+
+def twse_from_website(ymd):
+    """證交所網站的『每日收盤行情』，收盤後約 14:30 就有，比 OpenAPI 早。"""
+    for url in (f"{TWSE_WEB}?date={ymd}&type=ALLBUT0999&response=json",
+                f"{TWSE_WEB_OLD}?response=json&date={ymd}&type=ALLBUT0999"):
+        try:
+            j = get(url, tries=2)
+        except Exception as e:
+            print("證交所網站讀取失敗：", e)
+            continue
+        if str(j.get("stat", "")).upper() != "OK":
+            print("證交所網站沒有這天的資料：", ymd, j.get("stat"))
+            return None, None
+        stocks, taiex = {}, None
+        for fields, data in twse_tables(j):
+            f = [strip_html(x) for x in fields]
+            if "證券代號" in f and "收盤價" in f:
+                ic, inm, icl, isg, idf = f.index("證券代號"), f.index("證券名稱"), f.index("收盤價"), f.index("漲跌(+/-)"), f.index("漲跌價差")
+                iv = f.index("成交金額") if "成交金額" in f else None
+                for r in data:
+                    code = strip_html(r[ic])
+                    if not CODE_RE.match(code):
+                        continue
+                    sign_txt = strip_html(r[isg])
+                    diff = num(r[idf])
+                    if diff is None:
+                        continue
+                    chg = -diff if "-" in sign_txt else diff if "+" in sign_txt else 0.0
+                    x = row(strip_html(r[inm]), num(r[icl]), chg, num(r[iv]) if iv is not None else 0)
+                    if x:
+                        stocks[code] = x + ["t"]
+            elif "指數" in f and "收盤指數" in f and taiex is None:
+                for r in data:
+                    if strip_html(r[f.index("指數")]) == "發行量加權股價指數":
+                        c = num(r[f.index("收盤指數")])
+                        sg = strip_html(r[f.index("漲跌(+/-)")]) if "漲跌(+/-)" in f else ""
+                        sign = -1 if "-" in sg else 1
+                        pts = num(r[f.index("漲跌點數")]) if "漲跌點數" in f else 0
+                        pk = next((k for k in f if k.startswith("漲跌百分比")), None)
+                        pct = num(r[f.index(pk)]) if pk else 0
+                        if c:
+                            taiex = {"c": c, "chg": sign * abs(pts or 0), "pct": sign * abs(pct or 0)}
+        if stocks:
+            return stocks, taiex
+    return None, None
+
+
+def twse_from_openapi():
+    stocks, d = {}, set()
     for r in get(TWSE_STOCKS):
         code = str(r.get("Code", "")).strip()
         if not CODE_RE.match(code):
@@ -107,66 +170,95 @@ def main():
         x = row(str(r.get("Name", "")), num(r.get("ClosingPrice")), num(r.get("Change")), num(r.get("TradeValue")))
         if x:
             stocks[code] = x + ["t"]
-            dates.add(("twse", roc_to_ymd(r.get("Date", ""))))
+            d.add(roc_to_ymd(r.get("Date", "")))
+    date = max(d) if d else ""
+    taiex = None
+    try:
+        for r in get(TWSE_INDEX):
+            if str(r.get("指數", "")).strip() == "發行量加權股價指數" and roc_to_ymd(r.get("日期", "")) in ("", date):
+                c, pts, pct = num(r.get("收盤指數")), num(r.get("漲跌點數")), num(r.get("漲跌百分比"))
+                sign = -1 if str(r.get("漲跌", "")).strip() == "-" else 1
+                if c:
+                    taiex = {"c": c, "chg": sign * abs(pts or 0), "pct": sign * abs(pct or 0)}
+                break
+    except Exception as e:
+        print("加權指數讀取失敗：", e)
+    return stocks, taiex, date
 
-    tpex_rows = []
+
+def tpex_latest():
+    rows = []
     for src in (TPEX_STOCKS, TPEX_BACKUP):
         try:
-            tpex_rows = get(src)
-            if tpex_rows:
+            rows = get(src)
+            if rows:
                 break
         except Exception as e:
             print(f"上櫃資料來源失敗：{src} → {e}")
-    for r in tpex_rows:
+    stocks, d = {}, set()
+    for r in rows:
         code = str(r.get("SecuritiesCompanyCode", "")).strip()
         if not CODE_RE.match(code):
             continue
         x = row(str(r.get("CompanyName", "")), num(r.get("Close")), num(r.get("Change")), num(r.get("TransactionAmount")))
         if x:
             stocks[code] = x + ["o"]
-            dates.add(("tpex", roc_to_ymd(r.get("Date", ""))))
+            d.add(roc_to_ymd(r.get("Date", "")))
+    return stocks, (max(d) if d else "")
 
-    twse_d = sorted({d for m, d in dates if m == "twse" and d})
-    tpex_d = sorted({d for m, d in dates if m == "tpex" and d})
-    if not twse_d:
-        sys.exit("抓不到上市資料")
-    date = twse_d[-1]
-    partial = False
-    if not tpex_d or tpex_d[-1] != date:
-        # 上櫃抓不到或還沒更新到同一天：先只存上市，之後的排程再補齊
-        partial = True
-        stocks = {k: v for k, v in stocks.items() if v[5] == "t"}
-        print(f"上櫃資料未就緒（{tpex_d[-1] if tpex_d else '抓取失敗'}），本次只存上市 {date}")
-        existing = os.path.join(DATA, f"{date}.json")
-        if os.path.exists(existing):
-            with open(existing, encoding="utf-8") as f:
-                if not json.load(f).get("partial"):
-                    print("已有完整資料，不覆蓋")
-                    return
 
-    taiex = None
-    try:
-        for r in get(TWSE_INDEX):
-            if str(r.get("指數", "")).strip() == "發行量加權股價指數":
-                c, pts, pct = num(r.get("收盤指數")), num(r.get("漲跌點數")), num(r.get("漲跌百分比"))
-                sign = -1 if str(r.get("漲跌", "")).strip() == "-" else 1
-                if c:
-                    taiex = {"c": c, "chg": sign * abs(pts or 0), "pct": sign * abs(pct or 0)}
-                break
-    except Exception as e:  # 指數抓不到不影響主流程
-        print("加權指數讀取失敗：", e)
+def main():
+    today = datetime.now(TW).strftime("%Y%m%d")
+
+    # 上市：先抓證交所網站當天的收盤行情，沒有再用 OpenAPI（OpenAPI 常常晚上才更新）
+    tw_stocks, taiex, tw_date = None, None, ""
+    if not MOCK:
+        tw_stocks, taiex = twse_from_website(today)
+        if tw_stocks:
+            tw_date = today
+    if not tw_stocks:
+        tw_stocks, taiex, tw_date = twse_from_openapi()
+
+    tp_stocks, tp_date = tpex_latest()
+    print(f"上市資料日期 {tw_date or '無'}（{len(tw_stocks)} 檔）；上櫃資料日期 {tp_date or '無'}（{len(tp_stocks)} 檔）")
+
+    date = max(tw_date, tp_date)
+    if not date:
+        sys.exit("上市、上櫃都抓不到資料")
+    stocks = {}
+    if tw_date == date:
+        stocks.update(tw_stocks)
+    else:
+        taiex = None
+    if tp_date == date:
+        stocks.update(tp_stocks)
+    partial = "" if (tw_date == date and tp_date == date) else ("缺上市" if tw_date != date else "缺上櫃")
 
     os.makedirs(DATA, exist_ok=True)
+    path = os.path.join(DATA, f"{date}.json")
+    if partial and os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            if not json.load(f).get("partial"):
+                print("這天已有完整資料，不覆蓋")
+                return
+
     out = {"date": date, "generated": datetime.now(TW).strftime("%Y-%m-%d %H:%M"), "taiex": taiex, "partial": partial, "s": stocks}
-    with open(os.path.join(DATA, f"{date}.json"), "w", encoding="utf-8") as f:
+    with open(path, "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
 
+    days = sorted([f[:8] for f in os.listdir(DATA) if re.match(r"^\d{8}\.json$", f)], reverse=True)
+    # 比最新日更早、又不完整的資料已無法補齊，刪掉以免影響名次比較
+    for d in days[1:]:
+        with open(os.path.join(DATA, f"{d}.json"), encoding="utf-8") as f:
+            if json.load(f).get("partial"):
+                os.remove(os.path.join(DATA, f"{d}.json"))
+                print("移除不完整的舊資料：", d)
     days = sorted([f[:8] for f in os.listdir(DATA) if re.match(r"^\d{8}\.json$", f)], reverse=True)
     for old in days[KEEP_DAYS:]:
         os.remove(os.path.join(DATA, f"{old}.json"))
     with open(os.path.join(DATA, "index.json"), "w", encoding="utf-8") as f:
         json.dump({"dates": days[:KEEP_DAYS], "updated": out["generated"]}, f, ensure_ascii=False)
-    print(f"已寫入 {date}：{len(stocks)} 檔" + ("（僅上市）" if partial else ""))
+    print(f"已寫入 {date}：{len(stocks)} 檔" + (f"（{partial}）" if partial else ""))
 
 
 if __name__ == "__main__":
