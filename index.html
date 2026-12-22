@@ -1,3 +1,4 @@
+
 <!DOCTYPE html>
 <html lang="zh-Hant-TW">
 <head>
@@ -280,7 +281,8 @@ function statusLine(){
   const spin = S.loading ? '<span class="spin">↻</span> 讀取中… ' : '';
   const d = latest();
   if(!d) return spin || '尚無資料';
-  return spin + `<span class="dot"></span>${md(d)}（${wk(d)}）收盤${S.updated?` · 資料更新於 ${esc(S.updated.slice(5))}`:''}`;
+  return spin + `<span class="dot"></span>${md(d)}（${wk(d)}）收盤${S.updated?` · 資料更新於 ${esc(S.updated.slice(5))}`:''}`
+    + (DAYS[d]&&DAYS[d].partial ? '<br>⚠︎ 上櫃資料尚未取得，晚點會自動補齊' : '');
 }
 function idxHtml(){
   const day=DAYS[latest()]; const t=day&&day.taiex;
