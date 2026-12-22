@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="主流族群">
+<meta name="theme-color" content="#f6f3ec">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<title>主流族群</title>
+<style>
+:root{
+  --bg:#f6f3ec; --card:#fff; --ink:#1f2937; --sub:#6b7280; --navy:#1e3a5f;
+  --up:#c0392b; --down:#1e8449; --flat:#6b7280; --warn:#d68a2e; --line:#e7e2d8;
+  --serif: "Songti TC","Noto Serif TC",Georgia,"Times New Roman",serif;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif}
+body{padding-bottom:calc(64px + env(safe-area-inset-bottom))}
+a{color:inherit;text-decoration:none}
+button{font:inherit;color:inherit}
+.up{color:var(--up)} .down{color:var(--down)} .flat{color:var(--flat)}
+header.top{position:sticky;top:0;z-index:5;background:var(--bg);
+  padding:calc(env(safe-area-inset-top) + 10px) 16px 10px;border-bottom:1px solid var(--line)}
+.row{display:flex;align-items:center;gap:8px}
+.between{justify-content:space-between}
+h1{font-family:var(--serif);font-size:22px;margin:0;letter-spacing:1px}
+.iconbtn{border:1px solid var(--line);background:#fff;border-radius:50%;width:36px;height:36px;font-size:18px;line-height:1}
+.status{font-size:12px;color:var(--sub);margin-top:4px}
+.status .dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;vertical-align:1px;background:#9ca3af}
+.status .dot.live{background:var(--up);animation:pulse 1.6s infinite}
+@keyframes pulse{50%{opacity:.3}}
+.idx{display:flex;gap:14px;font-size:13px;margin-top:6px}
+.idx b{font-weight:600;margin-right:4px;color:var(--ink)}
+.seg{display:flex;margin-top:10px;background:#ebe6db;border-radius:9px;padding:2px}
+.seg button{flex:1;border:0;background:transparent;padding:6px 0;border-radius:7px;font-size:13px;color:var(--sub)}
+.seg button.on{background:#fff;color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+main{padding:12px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.card{display:block;background:var(--card);border:2px solid var(--line);border-radius:16px;padding:12px 12px 10px;position:relative}
+.card.hot{border-color:var(--up)} .card.mid{border-color:var(--warn)} .card.cold{border-color:var(--down)}
+.card .rank{font-family:var(--serif);font-weight:700;color:#6b7280;font-size:14px}
+.card .score{position:absolute;right:12px;top:6px;font-family:var(--serif);font-weight:700;font-size:32px;color:var(--navy);line-height:1.1}
+.card .gname{font-family:var(--serif);font-weight:700;font-size:18px;margin-top:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .avg{font-weight:700;font-size:17px;margin:2px 0 4px}
+.card .meta{font-size:12px;color:var(--sub);line-height:1.7;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .meta b{color:var(--up)}
+.badge{display:inline-block;font-size:11px;font-weight:600;padding:1px 6px;border-radius:9px;margin-left:4px;vertical-align:2px}
+.badge.r{background:#fbe9e7;color:var(--up)} .badge.g{background:#e6f4ea;color:var(--down)} .badge.n{background:#e8eef6;color:var(--navy)}
+.streak{display:inline-block;margin-top:4px;font-size:11px;color:var(--navy);background:#e8eef6;border-radius:6px;padding:1px 6px}
+.empty{padding:40px 10px;text-align:center;color:var(--sub);font-size:14px;line-height:1.8}
+.err{margin:0 0 10px;padding:10px 12px;border-radius:10px;background:#fff4e5;color:#8a5a12;font-size:13px;line-height:1.6}
+/* list */
+.list{background:#fff;border-radius:14px;border:1px solid var(--line);overflow:hidden}
+.li{display:flex;align-items:center;padding:11px 12px;border-top:1px solid #f0ece4;gap:8px}
+.li:first-child{border-top:0}
+.li .nm{flex:1;min-width:0}
+.li .nm div:first-child{font-weight:600;font-size:15px}
+.li .nm .code{font-size:12px;color:var(--sub);font-weight:400;margin-left:4px}
+.li .px{width:72px;text-align:right;font-variant-numeric:tabular-nums;font-size:15px}
+.li .pc{width:72px;text-align:right;font-weight:700;font-variant-numeric:tabular-nums}
+.tag{display:inline-block;font-size:10px;padding:0 5px;border-radius:4px;background:var(--up);color:#fff;margin-left:4px;vertical-align:2px}
+.tag.dn{background:var(--down)}
+.sub{font-size:12px;color:var(--sub);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}
+.chip{font-size:12px;padding:2px 8px;border-radius:10px;background:#f1ede4;color:var(--ink);border:0}
+.chip.on{background:var(--navy);color:#fff}
+.sum{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:4px 0 12px}
+.sum div{background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 4px;text-align:center}
+.sum small{display:block;font-size:11px;color:var(--sub)}
+.sum span{font-weight:700;font-size:15px}
+.back{border:0;background:none;font-size:15px;color:var(--navy);padding:0}
+.sec{font-size:13px;color:var(--sub);margin:18px 4px 6px}
+.field{display:flex;gap:8px;margin-bottom:10px}
+.field input,.field select{flex:1;font:inherit;font-size:16px;padding:9px 10px;border:1px solid var(--line);border-radius:10px;background:#fff;min-width:0}
+.btn{border:0;background:var(--navy);color:#fff;border-radius:10px;padding:9px 14px;font-size:15px;white-space:nowrap}
+.btn.ghost{background:#fff;color:var(--navy);border:1px solid var(--line)}
+.btn.danger{background:#fff;color:var(--up);border:1px solid #f1c9c4}
+.x{border:0;background:none;color:#9ca3af;font-size:18px;padding:0 2px}
+details.gedit{background:#fff;border:1px solid var(--line);border-radius:12px;margin-bottom:8px}
+details.gedit summary{padding:11px 12px;font-weight:600;list-style:none}
+details.gedit summary::-webkit-details-marker{display:none}
+details.gedit .body{padding:0 12px 12px}
+.note{font-size:12px;color:var(--sub);line-height:1.7;padding:0 4px}
+nav.tabs{position:fixed;left:0;right:0;bottom:0;z-index:6;display:flex;background:rgba(246,243,236,.96);
+  border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom);backdrop-filter:blur(8px)}
+nav.tabs a{flex:1;text-align:center;padding:9px 0 8px;font-size:12px;color:var(--sub)}
+nav.tabs a .ic{display:block;font-size:19px;line-height:1.2}
+nav.tabs a.on{color:var(--navy);font-weight:600}
+#ptr{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 6px);transform:translate(-50%,-60px);z-index:9;
+  background:#fff;border:1px solid var(--line);border-radius:16px;padding:4px 12px;font-size:12px;color:var(--sub);transition:transform .15s}
+#toast{position:fixed;left:50%;bottom:calc(80px + env(safe-area-inset-bottom));transform:translateX(-50%);background:#1f2937;color:#fff;
+  padding:8px 14px;border-radius:10px;font-size:13px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:10}
+#toast.show{opacity:.94}
+.spin{display:inline-block;animation:sp 0.9s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+</style>
+</head>
+<body>
+<div id="ptr">下拉更新</div>
+<div id="app"></div>
+<nav class="tabs">
+  <a href="#/" data-tab="home"><span class="ic">▦</span>族群</a>
+  <a href="#/watch" data-tab="watch"><span class="ic">★</span>自選</a>
+  <a href="#/settings" data-tab="settings"><span class="ic">⚙︎</span>設定</a>
+</nav>
+<div id="toast"></div>
+<script>
+'use strict';
+/* ========= 初版族群（可在「設定」中編輯）=========
+   格式：代號＋市場字母＋名稱（市場字母僅供參考，收盤資料已含上市與上櫃） */
+const SEED = [
+ ['pqc','資安PQC','6245o立端 2345t智邦 6285t啟碁 5388t中磊 3704t合勤控 6263x普萊德 3529o力旺 5274o信驊 6590x普鴻 7765x中華資安 6690o安碁資訊 8272o全景軟體 6423x億而得 2412t中華電'],
+ ['net','網通','2345t智邦 5388t中磊 6285t啟碁 3380t明泰 4906t正文 3596t智易 3704t合勤控 2332t友訊 3558o神準 6263x普萊德'],
+ ['ic','IC設計','2454t聯發科 2379t瑞昱 3034t聯詠 4966o譜瑞-KY 5269t祥碩 5274o信驊 6415t矽力-KY 6526t達發 3227o原相 2458t義隆 6462o神盾 3014t聯陽'],
+ ['cpo','光通訊CPO','3081o聯亞 4979o華星光 6442t光聖 3363o上詮 3163o波若威 4977t眾達-KY 3450t聯鈞 4908o前鼎 3234o光環 6426x統新 3711t日月光投控 2455t全新'],
+ ['asic','ASIC與IP','3443t創意 3661t世芯-KY 3035t智原 3529o力旺 6643oM31 6533t晶心科 6531t愛普 8054o安國 6423x億而得 6695x芯鼎'],
+ ['ipc','工業電腦','2395t研華 6579t研揚 6414t樺漢 6166t凌華 6245o立端 8114t振樺電 8234o新漢 3088o艾訊 3479o安勤 2397t友通 6206t飛捷 3022t威強電 6922x宸曜'],
+ ['leo','低軌衛星','2313t華通 2367t燿華 3491o昇達科 6271t同欣電 3105o穩懋 6285t啟碁 2314t台揚 3138o耀登 2312t金寶 3481t群創 6282t康舒 2485t兆赫'],
+ ['mem','記憶體','2408t南亞科 2344t華邦電 2337t旺宏 3260o威剛 8299o群聯 2451t創見 8271o宇瞻 4967t十銓 3006t晶豪科 5351o鈺創 6770t力積電'],
+ ['aisvr','AI伺服器','2382t廣達 3231t緯創 6669t緯穎 2356t英業達 2317t鴻海 2376t技嘉 2357t華碩 3706t神達 8210t勤誠 2059t川湖 3533t嘉澤 3665t貿聯-KY'],
+ ['cool','散熱','3017t奇鋐 3324o雙鴻 3653t健策 6230t超眾 2421t建準 3483o力致 3338x泰碩 6805t富世達 6591x動力-KY 8996t高力'],
+ ['pcb','PCB與CCL','3037t欣興 8046t南電 3189t景碩 4958t臻鼎-KY 2368t金像電 2383t台光電 6274o台燿 2313t華通 3044t健鼎 8155o博智 6213t聯茂 2367t燿華'],
+ ['power','重電','1519t華城 1503t士電 1513t中興電 1514t亞力 2371t大同 1504t東元 2308t台達電 1605t華新 1609t大亞'],
+ ['robot','機器人','2049t上銀 2359t所羅門 6188o廣明 1590t亞德客-KY 4583x台灣精銳 1597o直得 2464t盟立 6215x和椿 8374x羅昇 4562x穎漢'],
+ ['equip','CoWoS設備','3131o弘塑 3583o辛耘 6187o萬潤 6640o均華 3413t京鼎 6196t帆宣 2404t漢唐 3680o家登 2467t志聖 5443o均豪 7734x印能科技 8027o鈦昇'],
+ ['probe','測試介面','6510o精測 6515t穎崴 6223o旺矽 6683o雍智 2449t京元電 3264o欣銓 6257t矽格'],
+];
+const SEED_WATCH = ['6526','3443','3533','6510'];
+
+function parseSeed(){
+  const groups=[], names={};
+  for(const [id,name,s] of SEED){
+    const stocks=[];
+    for(const tok of s.split(' ').filter(Boolean)){
+      const m = tok.match(/^(\d{4,6}[A-Z]?)([tox])(.*)$/);
+      if(!m) continue;
+      stocks.push(m[1]); names[m[1]] = m[3] || names[m[1]];
+    }
+    groups.push({id,name,stocks});
+  }
+  return {groups,names};
+}
+
+/* ========= 狀態與儲存 ========= */
+const LS = {
+  get(k,d){ try{ const v=localStorage.getItem('tws2_'+k); return v==null?d:JSON.parse(v);}catch(e){return d;} },
+  set(k,v){ try{ localStorage.setItem('tws2_'+k, JSON.stringify(v)); }catch(e){} },
+};
+const seed = parseSeed();
+const DAYS = {};                       // 日期 → 當日全市場資料
+const cachedDay = LS.get('day', null); // 上次讀到的最新一天，開 App 先顯示
+if(cachedDay && cachedDay.date) DAYS[cachedDay.date] = cachedDay;
+const S = {
+  groups: LS.get('groups', null) || seed.groups,
+  watch: LS.get('watch', null) || SEED_WATCH.slice(),
+  names: seed.names,
+  sort: LS.get('sort','avg'),
+  dates: cachedDay ? [cachedDay.date] : [],
+  updated: '',
+  loading:false, err:'', lastFetch:0, ver:0,
+};
+function saveGroups(){ S.ver++; LS.set('groups', S.groups); }
+
+/* ========= 格式 ========= */
+const fmtPct = v => (v>0?'+':'')+v.toFixed(2)+'%';
+const cls = v => v>0?'up':v<0?'down':'flat';
+const yi = a => (a/1e8>=1000? Math.round(a/1e8).toLocaleString() : (a/1e8).toFixed(1));
+const fmtPx = p => p==null?'—':(p>=1000?p.toFixed(0):p>=100?p.toFixed(1):p.toFixed(2));
+const esc = s => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const md = d => d ? d.slice(4,6)+'/'+d.slice(6,8) : '';
+const WK = '日一二三四五六';
+const wk = d => WK[new Date(+d.slice(0,4), +d.slice(4,6)-1, +d.slice(6,8)).getDay()];
+
+/* ========= 計算 ========= */
+const latest = () => S.dates[0];
+function q(code, date){
+  const day = DAYS[date || latest()]; const s = day && day.s[code];
+  return s ? { n:s[0], p:s[1], pct:s[2], amt:s[3]*1e6, lu:s[4]===1, ld:s[4]===-1 } : null;
+}
+function notFound(code){ const day=DAYS[latest()]; return !!(day && !day.s[code]); }
+function nameOf(code){ const x=q(code); return (x&&x.n) || S.names[code] || code; }
+function groupsOf(code){ return S.groups.filter(g=>g.stocks.includes(code)); }
+
+const memo = {};
+function calcGroups(date){
+  date = date || latest();
+  const key = date+'|'+S.ver;
+  if(memo[key]) return memo[key];
+  const rows=[];
+  for(const g of S.groups){
+    const qs=g.stocks.map(c=>q(c,date)).filter(Boolean);
+    if(!qs.length) continue;
+    const n=qs.length, avg=qs.reduce((a,x)=>a+x.pct,0)/n;
+    const up=qs.filter(x=>x.pct>0).length, lu=qs.filter(x=>x.lu).length;
+    const amt=qs.reduce((a,x)=>a+x.amt,0);
+    const lead=qs.slice().sort((a,b)=>b.pct-a.pct)[0];
+    rows.push({g,n,avg,up,lu,amt,lead});
+  }
+  // 熱度分數 0–100：平均漲幅 40、上漲家數比例 20、漲停比例 20、成交額排名 20
+  const byAmt=rows.slice().sort((a,b)=>a.amt-b.amt);
+  const clamp=x=>Math.max(0,Math.min(1,x));
+  for(const r of rows){
+    const amtRank = rows.length>1 ? byAmt.indexOf(r)/(rows.length-1) : 1;
+    r.heat = Math.round(clamp(r.avg/7)*40 + (r.up/r.n)*20 + clamp((r.lu/r.n)/0.5)*20 + amtRank*20);
+  }
+  const res = { rows,
+    avg: rows.slice().sort((a,b)=>b.avg-a.avg),
+    heat: rows.slice().sort((a,b)=>b.heat-a.heat || b.avg-a.avg) };
+  return memo[key]=res;
+}
+function rankInfo(id, sortKey){
+  const loaded = [];
+  for(const d of S.dates){ if(DAYS[d]) loaded.push(d); else break; } // 只用連續已載入的交易日
+  const pos = d => calcGroups(d)[sortKey].findIndex(r=>r.g.id===id);
+  let delta=null;
+  if(loaded.length>1){ const a=pos(loaded[0]), b=pos(loaded[1]); if(a>=0&&b>=0) delta=b-a; }
+  let streak=0;
+  for(const d of loaded){ const r=pos(d); if(r>=0&&r<5) streak++; else break; }
+  return {delta, streak};
+}
+
+/* ========= 讀資料 ========= */
+async function loadJSON(p){
+  const r = await fetch(p+(p.includes('?')?'&':'?')+'t='+Date.now(), {cache:'no-store'});
+  if(!r.ok) throw new Error('讀取 '+p+' 失敗（HTTP '+r.status+'）');
+  return r.json();
+}
+async function refresh(manual){
+  if(S.loading) return;
+  S.loading=true; render();
+  try{
+    const idx = await loadJSON('data/index.json');
+    if(!idx.dates || !idx.dates.length) throw new Error('還沒有資料，請先到 GitHub 手動執行一次排程');
+    const first = idx.dates[0];
+    if(!DAYS[first] || manual) DAYS[first] = await loadJSON('data/'+first+'.json');
+    S.dates = idx.dates; S.updated = idx.updated || '';
+    LS.set('day', DAYS[first]);
+    S.err=''; S.lastFetch=Date.now();
+    S.loading=false; render();
+    // 背景載入前 9 個交易日，用來算名次變化與連續上榜
+    for(const d of S.dates.slice(1,10)){
+      if(!DAYS[d]){ try{ DAYS[d]=await loadJSON('data/'+d+'.json'); }catch(e){ break; } }
+    }
+    render();
+    if(manual) toast('已更新');
+  }catch(e){
+    S.err = (e.message||String(e)) + (DAYS[latest()]?'。先顯示上一次的資料。':'');
+  }finally{
+    S.loading=false; render();
+  }
+}
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden && Date.now()-S.lastFetch > 20*60000) refresh(false);
+});
+
+/* ========= 畫面 ========= */
+const $app = document.getElementById('app');
+function route(){ return (location.hash||'#/').slice(1); }
+function editing(){ const a=document.activeElement; return a && $app.contains(a) && /INPUT|SELECT|TEXTAREA/.test(a.tagName); }
+let pendingRender=false;
+document.addEventListener('focusout',()=>setTimeout(()=>{ if(pendingRender&&!editing()){ pendingRender=false; render(); } },0));
+function render(force){
+  if(!force && editing()){ pendingRender=true; return; }
+  const r=route();
+  document.querySelectorAll('nav.tabs a').forEach(a=>a.classList.toggle('on',
+    (a.dataset.tab==='home' && (r==='/'||r.startsWith('/g/'))) || (a.dataset.tab==='watch'&&r==='/watch') || (a.dataset.tab==='settings'&&r==='/settings')));
+  if(r.startsWith('/g/')) return renderGroup(decodeURIComponent(r.slice(3)));
+  if(r==='/watch') return renderWatch();
+  if(r==='/settings') return renderSettings();
+  return renderHome();
+}
+window.addEventListener('hashchange',()=>{ render(true); window.scrollTo(0,0); });
+
+function statusLine(){
+  const spin = S.loading ? '<span class="spin">↻</span> 讀取中… ' : '';
+  const d = latest();
+  if(!d) return spin || '尚無資料';
+  return spin + `<span class="dot"></span>${md(d)}（${wk(d)}）收盤${S.updated?` · 資料更新於 ${esc(S.updated.slice(5))}`:''}`;
+}
+function idxHtml(){
+  const day=DAYS[latest()]; const t=day&&day.taiex;
+  return t ? `<span><b>加權</b><span class="${cls(t.pct)}">${t.c.toLocaleString(undefined,{maximumFractionDigits:2})} ${fmtPct(t.pct)}</span></span>` : '';
+}
+function header(title, extra){
+  return `<header class="top">
+    <div class="row between"><h1>${title}</h1><button class="iconbtn" onclick="refresh(true)" aria-label="重新讀取">${S.loading?'<span class="spin">↻</span>':'↻'}</button></div>
+    <div class="status">${statusLine()}</div>
+    <div class="idx">${idxHtml()}</div>${extra||''}</header>`;
+}
+
+function renderHome(){
+  const calc=calcGroups();
+  const order = S.sort==='heat'? calc.heat : calc.avg;
+  const seg = `<div class="seg"><button class="${S.sort==='avg'?'on':''}" onclick="setSort('avg')">平均漲幅</button><button class="${S.sort==='heat'?'on':''}" onclick="setSort('heat')">熱度分數</button></div>`;
+  let body = S.err? `<div class="err">${esc(S.err)}</div>`:'';
+  if(!order.length){
+    body += `<div class="empty">${S.loading?'讀取收盤資料中…':'還沒有資料，點右上角 ↻ 重新讀取'}</div>`;
+  }else{
+    body += '<div class="grid">' + order.map((r,i)=>{
+      const ri = rankInfo(r.g.id, S.sort);
+      let badge='';
+      if(ri.delta>0) badge=`<span class="badge r">▲${ri.delta}</span>`;
+      else if(ri.delta<0) badge=`<span class="badge g">▼${-ri.delta}</span>`;
+      const tone = r.avg>=3?'hot': r.avg>=0?'mid':'cold';
+      return `<a class="card ${tone}" href="#/g/${encodeURIComponent(r.g.id)}">
+        <div><span class="rank">#${i+1}</span>${badge}</div>
+        <div class="score">${r.heat}</div>
+        <div class="gname">${esc(r.g.name)}</div>
+        <div class="avg ${cls(r.avg)}">平均 ${fmtPct(r.avg)}</div>
+        <div class="meta">上漲 ${r.up}/${r.n} 檔${r.lu?` · <b>漲停 ${r.lu}</b>`:''}</div>
+        <div class="meta">成交約 ${yi(r.amt)} 億</div>
+        <div class="meta">領漲 ${esc(r.lead.n)} <span class="${cls(r.lead.pct)}">${fmtPct(r.lead.pct)}</span></div>
+        ${ri.streak>=2?`<span class="streak">連 ${ri.streak} 日前五</span>`:''}
+      </a>`;}).join('') + '</div>';
+    body += `<p class="note" style="margin-top:14px">右上大數字為熱度分數（平均漲幅 40＋上漲比例 20＋漲停比例 20＋成交額排名 20）。▲▼ 為與前一個交易日相比的名次變化。</p>`;
+  }
+  $app.innerHTML = header('主流族群', seg) + `<main>${body}</main>`;
+}
+function setSort(s){ S.sort=s; LS.set('sort',s); render(true); }
+
+function stockRow(code, opts={}){
+  const x=q(code);
+  const pc = x? `<div class="pc ${cls(x.pct)}">${fmtPct(x.pct)}</div>` : `<div class="pc flat">${notFound(code)?'查無':'—'}</div>`;
+  const tags = x? (x.lu?'<span class="tag">漲停</span>':'')+(x.ld?'<span class="tag dn">跌停</span>':'') : '';
+  const subline = opts.sub!==undefined ? opts.sub : (x? `成交約 ${yi(x.amt)} 億`:'');
+  return `<div class="li"><div class="nm"><div>${esc(nameOf(code))}<span class="code">${esc(code)}</span>${tags}</div>
+    ${subline?`<div class="sub">${subline}</div>`:''}${opts.chips||''}</div>
+    <div class="px">${x?fmtPx(x.p):''}</div>${pc}${opts.tail||''}</div>`;
+}
+
+function renderGroup(id){
+  const g=S.groups.find(x=>x.id===id);
+  if(!g){ $app.innerHTML=header('族群')+'<main><div class="empty">找不到這個族群</div></main>'; return; }
+  const r=calcGroups().rows.find(x=>x.g.id===id);
+  const codes=g.stocks.slice().sort((a,b)=>((q(b)||{pct:-999}).pct)-((q(a)||{pct:-999}).pct));
+  const back=`<div style="margin-top:8px"><button class="back" onclick="history.length>1?history.back():(location.hash='#/')">‹ 返回族群</button></div>`;
+  let body = S.err? `<div class="err">${esc(S.err)}</div>`:'';
+  if(r){
+    body += `<div class="sum">
+      <div><small>平均</small><span class="${cls(r.avg)}">${fmtPct(r.avg)}</span></div>
+      <div><small>上漲</small><span>${r.up}/${r.n}</span></div>
+      <div><small>漲停</small><span class="up">${r.lu}</span></div>
+      <div><small>成交(億)</small><span>${yi(r.amt)}</span></div></div>`;
+  }
+  // 近 5 個交易日的族群平均漲幅
+  const hist = S.dates.slice(0,5).filter(d=>DAYS[d]).map(d=>{
+    const x=calcGroups(d).rows.find(y=>y.g.id===id); const rk=calcGroups(d).avg.findIndex(y=>y.g.id===id);
+    return x? `<span class="chip">${md(d)} <span class="${cls(x.avg)}">${fmtPct(x.avg)}</span> · 第${rk+1}</span>` : '';
+  }).join('');
+  if(hist) body += `<div class="sec" style="margin-top:4px">近 5 個交易日（平均漲幅・名次）</div><div class="chips" style="margin:0 0 12px">${hist}</div>`;
+  body += `<div class="list">${codes.map(c=>stockRow(c)).join('')}</div>`;
+  body += `<p class="note" style="margin-top:12px">成分股可在「設定 → 編輯族群」調整。</p>`;
+  $app.innerHTML = header(esc(g.name), back) + `<main>${body}</main>`;
+}
+
+function renderWatch(){
+  let body = S.err? `<div class="err">${esc(S.err)}</div>`:'';
+  body += `<div class="field"><input id="wadd" inputmode="numeric" placeholder="輸入股票代號，如 2330" maxlength="6"><button class="btn" onclick="addWatch()">新增</button></div>`;
+  if(!S.watch.length) body += `<div class="empty">還沒有自選股</div>`;
+  else {
+    const rowsW = calcGroups().rows;
+    body += `<div class="list">${S.watch.map(code=>{
+      const gs=groupsOf(code);
+      const chips = gs.length
+        ? `<div class="chips">${gs.map(g=>{const r=rowsW.find(x=>x.g.id===g.id);
+            return `<a class="chip" href="#/g/${encodeURIComponent(g.id)}">${esc(g.name)}${r?` <span class="${cls(r.avg)}">${fmtPct(r.avg)}</span>`:''}</a>`;}).join('')}</div>`
+        : notFound(code) ? `<div class="chips"><span class="chip">查無此代號（興櫃、ETF 或代號有誤）</span></div>`
+        : `<div class="chips"><span class="chip">未歸類</span><select class="chip" onchange="assign('${code}',this.value)"><option value="">＋ 加入族群…</option>${S.groups.map(g=>`<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('')}</select></div>`;
+      return stockRow(code,{chips, sub:'', tail:`<button class="x" onclick="delWatch('${code}')" aria-label="移除">×</button>`});
+    }).join('')}</div>`;
+  }
+  $app.innerHTML = header('自選股') + `<main>${body}</main>`;
+}
+function addWatch(){
+  const el=document.getElementById('wadd'); const code=(el.value||'').trim().toUpperCase();
+  if(!/^\d{4,6}[A-Z]?$/.test(code)) return toast('請輸入 4–6 碼股票代號');
+  if(S.watch.includes(code)) return toast('已在自選中');
+  S.watch.unshift(code); LS.set('watch',S.watch); render(true);
+}
+function delWatch(code){ S.watch=S.watch.filter(c=>c!==code); LS.set('watch',S.watch); render(true); }
+function assign(code,gid){ if(!gid) return; const g=S.groups.find(x=>x.id===gid); if(g&&!g.stocks.includes(code)){ g.stocks.push(code); saveGroups(); toast('已加入 '+g.name); render(true); } }
+
+function renderSettings(){
+  let body=`<div class="sec">編輯族群</div>`;
+  body += S.groups.map((g,gi)=>`<details class="gedit" ${S.openG===g.id?'open':''} ontoggle="if(this.open)S.openG=this.dataset.id" data-id="${esc(g.id)}">
+    <summary>${esc(g.name)} <span class="code" style="color:#9ca3af;font-weight:400">· ${g.stocks.length} 檔</span></summary>
+    <div class="body">
+      <div class="field"><input value="${esc(g.name)}" onchange="renameG(${gi},this.value)" placeholder="族群名稱"></div>
+      <div class="chips" style="margin-bottom:10px">${g.stocks.map(c=>`<span class="chip">${esc(nameOf(c))} ${esc(c)}${notFound(c)?' ⚠︎':''} <button class="x" style="font-size:14px" onclick="rmStock(${gi},'${c}')">×</button></span>`).join('')}</div>
+      <div class="field"><input id="add_${gi}" inputmode="numeric" placeholder="新增成分股代號" maxlength="6"><button class="btn ghost" onclick="addStock(${gi})">加入</button></div>
+      <button class="btn danger" onclick="delG(${gi})">刪除此族群</button>
+    </div></details>`).join('');
+  body += `<div class="field" style="margin-top:12px"><input id="newg" placeholder="新族群名稱"><button class="btn" onclick="newG()">新增族群</button></div>
+    <button class="btn ghost" onclick="resetG()">還原為初版族群</button>
+    <div class="sec">說明</div>
+    <p class="note">• 資料來源：證交所與櫃買中心的每日收盤資料，交易日約 16:00 與 18:00 自動更新；興櫃與 ETF 不在範圍內。<br>
+    • 族群是自訂的題材分類，不是官方產業別；⚠︎ 代表該代號查無收盤資料。<br>
+    • 名次變化與「連 N 日前五」用伺服器保存的近 30 個交易日資料計算，依目前的族群設定重算。<br>
+    • 漲停判斷以昨收 ×1.1 依升降單位推算，新股或特殊交易股票可能有誤差。<br>
+    • 本工具僅供看盤參考，不構成投資建議。</p>`;
+  $app.innerHTML = header('設定') + `<main>${body}</main>`;
+}
+function renameG(i,v){ v=v.trim(); if(!v) return; S.groups[i].name=v; saveGroups(); }
+function rmStock(i,c){ S.groups[i].stocks=S.groups[i].stocks.filter(x=>x!==c); saveGroups(); render(true); }
+function addStock(i){
+  const el=document.getElementById('add_'+i); const code=(el.value||'').trim().toUpperCase();
+  if(!/^\d{4,6}[A-Z]?$/.test(code)) return toast('請輸入 4–6 碼股票代號');
+  if(!S.groups[i].stocks.includes(code)) S.groups[i].stocks.push(code);
+  saveGroups(); S.openG=S.groups[i].id; render(true);
+}
+function delG(i){ if(!confirm('刪除「'+S.groups[i].name+'」？')) return; S.groups.splice(i,1); saveGroups(); render(true); }
+function newG(){
+  const v=(document.getElementById('newg').value||'').trim(); if(!v) return toast('請輸入族群名稱');
+  const id='u'+Date.now().toString(36); S.groups.push({id,name:v,stocks:[]}); S.openG=id; saveGroups(); render(true);
+}
+function resetG(){ if(!confirm('還原為初版族群？你自訂的族群會被覆蓋。')) return; S.groups=parseSeed().groups; saveGroups(); render(true); }
+
+let toastT;
+function toast(msg){ const t=document.getElementById('toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove('show'),1600); }
+
+/* ========= 下拉重新讀取 ========= */
+(function(){
+  const ptr=document.getElementById('ptr'); let y0=null, dy=0;
+  document.addEventListener('touchstart',e=>{ if(window.scrollY<=0) { y0=e.touches[0].clientY; dy=0; } },{passive:true});
+  document.addEventListener('touchmove',e=>{ if(y0==null) return; dy=e.touches[0].clientY-y0;
+    if(dy>0){ ptr.style.transform=`translate(-50%,${Math.min(dy,90)-60}px)`; ptr.textContent= dy>70?'放開重新讀取':'下拉重新讀取'; } },{passive:true});
+  document.addEventListener('touchend',()=>{ if(y0==null) return; ptr.style.transform='translate(-50%,-60px)'; if(dy>70) refresh(true); y0=null; dy=0; });
+})();
+
+render(true);
+refresh(false);
+</script>
+</body>
+</html>
