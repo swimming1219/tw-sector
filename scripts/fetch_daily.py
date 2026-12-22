@@ -11,6 +11,8 @@ from datetime import datetime, timezone, timedelta
 
 TWSE_STOCKS = "https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL"
 TWSE_INDEX = "https://openapi.twse.com.tw/v1/exchangeReport/MI_INDEX"
+TWSE_COMPANY = "https://openapi.twse.com.tw/v1/opendata/t187ap03_L"      # 上市公司基本資料（含產業別）
+TPEX_COMPANY = "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O"  # 上櫃公司基本資料（含產業別）
 TWSE_WEB = "https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX"
 TWSE_WEB_OLD = "https://www.twse.com.tw/exchangeReport/MI_INDEX"
 TPEX_STOCKS = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes"
@@ -207,6 +209,43 @@ def tpex_latest():
     return stocks, (max(d) if d else "")
 
 
+INDUSTRY = {
+    "01": "水泥工業", "02": "食品工業", "03": "塑膠工業", "04": "紡織纖維", "05": "電機機械", "06": "電器電纜",
+    "08": "玻璃陶瓷", "09": "造紙工業", "10": "鋼鐵工業", "11": "橡膠工業", "12": "汽車工業", "14": "建材營造業",
+    "15": "航運業", "16": "觀光餐旅", "17": "金融保險業", "18": "貿易百貨業", "20": "其他業", "21": "化學工業",
+    "22": "生技醫療業", "23": "油電燃氣業", "24": "半導體業", "25": "電腦及週邊設備業", "26": "光電業",
+    "27": "通信網路業", "28": "電子零組件業", "29": "電子通路業", "30": "資訊服務業", "31": "其他電子業",
+    "32": "文化創意業", "33": "農業科技業", "35": "綠能環保", "36": "數位雲端", "37": "運動休閒", "38": "居家生活",
+}
+
+
+def update_industry(codes):
+    """有新上市櫃股票時，更新官方產業分類。一天最多查一次；失敗不影響收盤資料。"""
+    path = os.path.join(DATA, "industry.json")
+    old = {"checked": "", "map": {}}
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            old = json.load(f)
+    today = datetime.now(TW).strftime("%Y%m%d")
+    if old["checked"] == today or not set(codes) - set(old["map"]):
+        return
+    new, ok = dict(old["map"]), True
+    for url, ck, ik in ((TWSE_COMPANY, "公司代號", "產業別"), (TPEX_COMPANY, "SecuritiesCompanyCode", "SecuritiesIndustryCode")):
+        try:
+            for r in get(url, tries=2):
+                name = INDUSTRY.get(str(r.get(ik, "")).strip().zfill(2))
+                code = str(r.get(ck, "")).strip()
+                if name and CODE_RE.match(code):
+                    new[code] = name
+        except Exception as e:
+            ok = False
+            print("產業分類讀取失敗（不影響收盤資料）：", e)
+    if new:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"checked": today if ok else "", "map": new}, f, ensure_ascii=False, separators=(",", ":"))
+        print(f"產業分類已更新：{len(new)} 檔")
+
+
 def main():
     today = datetime.now(TW).strftime("%Y%m%d")
 
@@ -259,6 +298,10 @@ def main():
     with open(os.path.join(DATA, "index.json"), "w", encoding="utf-8") as f:
         json.dump({"dates": days[:KEEP_DAYS], "updated": out["generated"]}, f, ensure_ascii=False)
     print(f"已寫入 {date}：{len(stocks)} 檔" + (f"（{partial}）" if partial else ""))
+    try:
+        update_industry(stocks)
+    except Exception as e:
+        print("產業分類更新失敗（不影響收盤資料）：", e)
 
 
 if __name__ == "__main__":
