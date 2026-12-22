@@ -6,12 +6,13 @@
   data/index.json     {"dates":[新→舊], "updated": ISO 時間}
 只保留最近 KEEP_DAYS 個交易日。
 """
-import json, os, re, sys, urllib.request
+import gzip, json, os, re, sys, time, urllib.request
 from datetime import datetime, timezone, timedelta
 
 TWSE_STOCKS = "https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL"
 TWSE_INDEX = "https://openapi.twse.com.tw/v1/exchangeReport/MI_INDEX"
 TPEX_STOCKS = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes"
+TPEX_BACKUP = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_quotes"  # 備用來源
 KEEP_DAYS = 30
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "data")
@@ -20,13 +21,34 @@ CODE_RE = re.compile(r"^[1-9]\d{3}$")  # 一般個股（排除 ETF、權證等�
 TW = timezone(timedelta(hours=8))
 
 
-def get(url):
+def _download(url, timeout):
+    req = urllib.request.Request(url, headers={
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+        "Accept": "application/json",
+        "Accept-Encoding": "gzip",  # 壓縮傳輸，櫃買資料可從約 5MB 降到幾百 KB
+    })
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        raw = r.read()
+        if r.headers.get("Content-Encoding", "").lower() == "gzip" or raw[:2] == b"\x1f\x8b":
+            raw = gzip.decompress(raw)
+    return json.loads(raw.decode("utf-8-sig"))
+
+
+def get(url, tries=4, timeout=90):
+    """下載 JSON；逾時或連線失敗會等一下再重試。"""
     if MOCK:
         with open(os.path.join(MOCK, url.rsplit("/", 1)[1] + ".json"), encoding="utf-8") as f:
             return json.load(f)
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 tw-sector-tracker", "Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=60) as r:
-        return json.loads(r.read().decode("utf-8-sig"))
+    last = None
+    for i in range(tries):
+        try:
+            return _download(url, timeout)
+        except Exception as e:
+            last = e
+            print(f"讀取失敗（第 {i + 1} 次）：{url} → {e}")
+            if i < tries - 1:
+                time.sleep(15 * (i + 1))
+    raise last
 
 
 def num(s):
@@ -87,7 +109,15 @@ def main():
             stocks[code] = x + ["t"]
             dates.add(("twse", roc_to_ymd(r.get("Date", ""))))
 
-    for r in get(TPEX_STOCKS):
+    tpex_rows = []
+    for src in (TPEX_STOCKS, TPEX_BACKUP):
+        try:
+            tpex_rows = get(src)
+            if tpex_rows:
+                break
+        except Exception as e:
+            print(f"上櫃資料來源失敗：{src} → {e}")
+    for r in tpex_rows:
         code = str(r.get("SecuritiesCompanyCode", "")).strip()
         if not CODE_RE.match(code):
             continue
@@ -98,13 +128,21 @@ def main():
 
     twse_d = sorted({d for m, d in dates if m == "twse" and d})
     tpex_d = sorted({d for m, d in dates if m == "tpex" and d})
-    if not twse_d or not tpex_d:
-        sys.exit("抓不到上市或上櫃資料")
-    if twse_d[-1] != tpex_d[-1]:
-        # 兩邊還沒同步到同一天（通常是櫃買較晚更新），等下一次排程
-        print(f"日期不一致：上市 {twse_d[-1]}、上櫃 {tpex_d[-1]}，本次不寫入")
-        return
+    if not twse_d:
+        sys.exit("抓不到上市資料")
     date = twse_d[-1]
+    partial = False
+    if not tpex_d or tpex_d[-1] != date:
+        # 上櫃抓不到或還沒更新到同一天：先只存上市，之後的排程再補齊
+        partial = True
+        stocks = {k: v for k, v in stocks.items() if v[5] == "t"}
+        print(f"上櫃資料未就緒（{tpex_d[-1] if tpex_d else '抓取失敗'}），本次只存上市 {date}")
+        existing = os.path.join(DATA, f"{date}.json")
+        if os.path.exists(existing):
+            with open(existing, encoding="utf-8") as f:
+                if not json.load(f).get("partial"):
+                    print("已有完整資料，不覆蓋")
+                    return
 
     taiex = None
     try:
@@ -119,7 +157,7 @@ def main():
         print("加權指數讀取失敗：", e)
 
     os.makedirs(DATA, exist_ok=True)
-    out = {"date": date, "generated": datetime.now(TW).strftime("%Y-%m-%d %H:%M"), "taiex": taiex, "s": stocks}
+    out = {"date": date, "generated": datetime.now(TW).strftime("%Y-%m-%d %H:%M"), "taiex": taiex, "partial": partial, "s": stocks}
     with open(os.path.join(DATA, f"{date}.json"), "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
 
@@ -128,7 +166,7 @@ def main():
         os.remove(os.path.join(DATA, f"{old}.json"))
     with open(os.path.join(DATA, "index.json"), "w", encoding="utf-8") as f:
         json.dump({"dates": days[:KEEP_DAYS], "updated": out["generated"]}, f, ensure_ascii=False)
-    print(f"已寫入 {date}：{len(stocks)} 檔")
+    print(f"已寫入 {date}：{len(stocks)} 檔" + ("（僅上市）" if partial else ""))
 
 
 if __name__ == "__main__":
