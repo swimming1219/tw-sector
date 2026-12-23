@@ -17,12 +17,14 @@ TWSE_WEB = "https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX"
 TWSE_WEB_OLD = "https://www.twse.com.tw/exchangeReport/MI_INDEX"
 TPEX_STOCKS = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes"
 TPEX_BACKUP = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_quotes"  # 備用來源
-KEEP_DAYS = 30
+TPEX_WEB = "https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes"   # 上櫃指定日期收盤行情（回補歷史用）
+KEEP_DAYS = 250  # 約一年
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "data")
 MOCK = os.environ.get("MOCK_DIR")  # 測試用：從本機檔案讀
 CODE_RE = re.compile(r"^[1-9]\d{3}$")  # 一般個股（排除 ETF、權證等）
 TW = timezone(timedelta(hours=8))
+PAUSE = 4  # 回補時每次查詢的間隔秒數，避免被限流
 
 
 def _download(url, timeout):
@@ -117,14 +119,17 @@ def twse_tables(j):
             yield v, j["data" + m.group(1)]
 
 
-def twse_from_website(ymd):
-    """證交所網站的『每日收盤行情』，收盤後約 14:30 就有，比 OpenAPI 早。"""
+def twse_from_website(ymd, strict=False):
+    """證交所網站的『每日收盤行情』，收盤後約 14:30 就有，比 OpenAPI 早。
+    strict=True 時，連不上會丟出錯誤（才不會誤當成休市日）。"""
+    err = None
     for url in (f"{TWSE_WEB}?date={ymd}&type=ALLBUT0999&response=json",
                 f"{TWSE_WEB_OLD}?response=json&date={ymd}&type=ALLBUT0999"):
         try:
             j = get(url, tries=2)
         except Exception as e:
             print("證交所網站讀取失敗：", e)
+            err = e
             continue
         if str(j.get("stat", "")).upper() != "OK":
             print("證交所網站沒有這天的資料：", ymd, j.get("stat"))
@@ -160,6 +165,8 @@ def twse_from_website(ymd):
                             taiex = {"c": c, "chg": sign * abs(pts or 0), "pct": sign * abs(pct or 0)}
         if stocks:
             return stocks, taiex
+    if strict and err:
+        raise err
     return None, None
 
 
@@ -246,6 +253,93 @@ def update_industry(codes):
         print(f"產業分類已更新：{len(new)} 檔")
 
 
+def tpex_from_website(ymd):
+    """櫃買中心網站指定日期的收盤行情。"""
+    j = get(f"{TPEX_WEB}?date={ymd[:4]}/{ymd[4:6]}/{ymd[6:]}&type=EW&response=json", tries=3)
+    if j.get("date") and roc_to_ymd(j["date"]) not in ("", ymd):
+        print(f"上櫃回傳的日期不符：要 {ymd}，拿到 {j['date']}")
+        return None
+    for t in j.get("tables") or []:
+        f = [re.sub(r"\s", "", strip_html(x)) for x in t.get("fields") or []]
+        col = lambda *names: next((i for n in names for i, x in enumerate(f) if x.startswith(n)), None)
+        ic, inm, icl, ich, iv = col("代號"), col("名稱"), col("收盤"), col("漲跌"), col("成交金額")
+        if None in (ic, inm, icl, ich):
+            continue
+        stocks = {}
+        for r in t.get("data") or []:
+            code = strip_html(r[ic])
+            if not CODE_RE.match(code):
+                continue
+            chg = num(strip_html(r[ich]).replace("+", "").replace(" ", ""))
+            x = row(strip_html(r[inm]), num(r[icl]), chg, num(r[iv]) if iv is not None else 0)
+            if x:
+                stocks[code] = x + ["o"]
+        if stocks:
+            return stocks
+    return None
+
+
+def list_days():
+    return sorted([f[:8] for f in os.listdir(DATA) if re.match(r"^\d{8}\.json$", f)], reverse=True)
+
+
+def write_index(updated=None):
+    days = list_days()
+    path = os.path.join(DATA, "index.json")
+    if updated is None:  # 回補時沿用最新一天的更新時間
+        with open(os.path.join(DATA, f"{days[0]}.json"), encoding="utf-8") as f:
+            updated = json.load(f)["generated"]
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump({"dates": days[:KEEP_DAYS], "updated": updated}, f, ensure_ascii=False)
+
+
+def backfill(want):
+    """往回補歷史資料，直到總共有 want 個交易日。已有的日期會跳過，中斷了可以再跑一次接著補。"""
+    want = min(want, KEEP_DAYS)
+    have = set(list_days())
+    if not have:
+        sys.exit("請先執行一次一般更新，再回補歷史")
+    latest = max(have)
+    day = datetime.strptime(latest, "%Y%m%d")
+    count, fails, added = 1, 0, 0
+    limit = want * 2 + 30  # 最多往回看的日曆天數，避免無限迴圈
+    while count < want and limit > 0:
+        limit -= 1
+        day -= timedelta(days=1)
+        ymd = day.strftime("%Y%m%d")
+        if day.weekday() >= 5:
+            continue
+        if ymd in have:
+            count += 1
+            continue
+        time.sleep(PAUSE)
+        try:
+            tw, taiex = twse_from_website(ymd, strict=True)
+            if not tw:
+                continue  # 休市日
+            time.sleep(PAUSE)
+            tp = tpex_from_website(ymd)
+        except Exception as e:
+            print(f"{ymd} 失敗：{e}")
+            tp = None
+        if not tp:
+            fails += 1
+            print(f"{ymd} 資料不完整，跳過")
+            if fails >= 3:
+                print("連續失敗 3 次，先停止；已補好的會保留")
+                break
+            continue
+        fails = 0
+        out = {"date": ymd, "generated": datetime.now(TW).strftime("%Y-%m-%d %H:%M"), "taiex": taiex, "partial": "", "s": {**tw, **tp}}
+        with open(os.path.join(DATA, f"{ymd}.json"), "w", encoding="utf-8") as f:
+            json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
+        count += 1
+        added += 1
+        print(f"已回補 {ymd}：上市 {len(tw)} 檔、上櫃 {len(tp)} 檔")
+    write_index()
+    print(f"回補完成：新增 {added} 天，目前共 {len(list_days())} 個交易日")
+
+
 def main():
     today = datetime.now(TW).strftime("%Y%m%d")
 
@@ -285,18 +379,16 @@ def main():
     with open(path, "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
 
-    days = sorted([f[:8] for f in os.listdir(DATA) if re.match(r"^\d{8}\.json$", f)], reverse=True)
+    days = list_days()
     # 比最新日更早、又不完整的資料已無法補齊，刪掉以免影響名次比較
     for d in days[1:]:
         with open(os.path.join(DATA, f"{d}.json"), encoding="utf-8") as f:
             if json.load(f).get("partial"):
                 os.remove(os.path.join(DATA, f"{d}.json"))
                 print("移除不完整的舊資料：", d)
-    days = sorted([f[:8] for f in os.listdir(DATA) if re.match(r"^\d{8}\.json$", f)], reverse=True)
-    for old in days[KEEP_DAYS:]:
+    for old in list_days()[KEEP_DAYS:]:
         os.remove(os.path.join(DATA, f"{old}.json"))
-    with open(os.path.join(DATA, "index.json"), "w", encoding="utf-8") as f:
-        json.dump({"dates": days[:KEEP_DAYS], "updated": out["generated"]}, f, ensure_ascii=False)
+    write_index(out["generated"])
     print(f"已寫入 {date}：{len(stocks)} 檔" + (f"（{partial}）" if partial else ""))
     try:
         update_industry(stocks)
@@ -306,3 +398,6 @@ def main():
 
 if __name__ == "__main__":
     main()
+    n = os.environ.get("BACKFILL_DAYS", "").strip()
+    if n.isdigit() and int(n) > 1:
+        backfill(int(n))

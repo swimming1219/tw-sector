@@ -75,6 +75,21 @@ main{padding:12px}
 .cats .chip{flex:none;font-size:13px;padding:5px 11px;border-radius:14px}
 .more{display:block;width:100%;margin-top:12px}
 a.chip{color:var(--ink)}
+.star{position:absolute;right:6px;bottom:4px;border:0;background:none;font-size:20px;line-height:1;padding:8px;color:#9ca3af}
+.star.on{color:var(--navy)}
+.fcard{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:12px}
+.fcard .star{position:static;margin:-6px -6px -6px 0}
+.fname{font-family:var(--serif);font-weight:700;font-size:18px}
+.fnow{margin:2px 0 4px;font-size:14px} .fnow b{font-family:var(--serif);font-size:24px;color:var(--navy)} .fnow small{color:var(--sub);margin-right:10px}
+.trend{position:relative;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.trend svg{display:block;width:100%;height:auto}
+.trend text{font-size:10px;fill:#6b7280}
+.trend .grid-l{stroke:#e7e2d8;stroke-width:1} .trend .tl{fill:none;stroke:var(--navy);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.trend .tl.raw{stroke:#b9c2ce;stroke-width:1.25}
+.trend .td{fill:var(--navy);stroke:#fff;stroke-width:2} .trend .cl{stroke:#9ca3af;stroke-width:1}
+.trend .tip{display:none;position:absolute;left:0;right:0;top:-14px;margin:auto;width:max-content;max-width:100%;background:#1f2937;color:#fff;font-size:12px;padding:4px 9px;border-radius:8px;pointer-events:none;white-space:nowrap}
+.stats{display:grid;grid-template-columns:repeat(5,auto);justify-content:space-between;margin-top:8px;font-size:13px;font-weight:600}
+.stats small{display:block;font-size:11px;font-weight:400;color:var(--sub)}
 .sum{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:4px 0 12px}
 .sum div{background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px 4px;text-align:center}
 .sum small{display:block;font-size:11px;color:var(--sub)}
@@ -111,6 +126,7 @@ nav.tabs a.on{color:var(--navy);font-weight:600}
 <div id="app"></div>
 <nav class="tabs">
   <a href="#/" data-tab="home"><span class="ic">▦</span>族群</a>
+  <a href="#/follow" data-tab="follow"><span class="ic">◎</span>關注</a>
   <a href="#/watch" data-tab="watch"><span class="ic">★</span>自選</a>
   <a href="#/settings" data-tab="settings"><span class="ic">⚙︎</span>設定</a>
 </nav>
@@ -319,6 +335,7 @@ const S = {
   watch: LS.get('watch', null) || SEED_WATCH.slice(),
   layer: LS.get('layer','theme'), cat:'全部', showAll:false, query:'',
   sort: LS.get('sort','avg'),
+  follow: LS.get('follow', []), range: LS.get('range', 20), tmode: LS.get('tmode','rank'),
   dates: cachedDay ? [cachedDay.date] : [],
   updated: '',
   loading:false, err:'', lastFetch:0, ver:0,
@@ -431,6 +448,18 @@ async function refresh(manual){
     S.loading=false; render();
   }
 }
+/* 走勢用的較長歷史：只有打開「關注」或族群頁時才讀；過去的資料不會再變，交給瀏覽器快取 */
+let histBusy=false;
+async function ensureHist(n){
+  if(histBusy || S.loading) return;
+  const need=S.dates.slice(1,n).filter(d=>!DAYS[d]);
+  if(!need.length) return;
+  histBusy=true;
+  const get=async d=>{ try{ const r=await fetch('data/'+d+'.json',{cache:'force-cache'}); if(r.ok) DAYS[d]=await r.json(); }catch(e){} };
+  for(let i=0;i<need.length;i+=6) await Promise.all(need.slice(i,i+6).map(get));
+  histBusy=false;
+  const r=route(); if(r==='/follow'||r.startsWith('/g/')) render();
+}
 document.addEventListener('visibilitychange',()=>{
   if(!document.hidden && Date.now()-S.lastFetch > 20*60000) refresh(false);
 });
@@ -445,9 +474,10 @@ function render(force){
   if(!force && editing()){ pendingRender=true; return; }
   const r=route();
   document.querySelectorAll('nav.tabs a').forEach(a=>a.classList.toggle('on',
-    (a.dataset.tab==='home' && (r==='/'||r.startsWith('/g/'))) || (a.dataset.tab==='watch'&&r==='/watch') || (a.dataset.tab==='settings'&&r==='/settings')));
+    (a.dataset.tab==='home' && (r==='/'||r.startsWith('/g/'))) || (a.dataset.tab==='watch'&&r==='/watch') || (a.dataset.tab==='follow'&&r==='/follow') || (a.dataset.tab==='settings'&&r==='/settings')));
   if(r.startsWith('/g/')) return renderGroup(decodeURIComponent(r.slice(3)));
   if(r==='/watch') return renderWatch();
+  if(r==='/follow') return renderFollow();
   if(r==='/settings') return renderSettings();
   return renderHome();
 }
@@ -485,7 +515,7 @@ function cardHtml(r,i){
     <div class="meta">上漲 ${r.up}/${r.n} 檔${r.lu?` · <b>漲停 ${r.lu}</b>`:''}</div>
     <div class="meta">成交約 ${yi(r.amt)} 億</div>
     <div class="meta">領漲 ${esc(r.lead.n)} <span class="${cls(r.lead.pct)}">${fmtPct(r.lead.pct)}</span></div>
-    ${ri.streak>=2?`<span class="streak">連 ${ri.streak} 日前十</span>`:''}
+    ${ri.streak>=2?`<span class="streak">連 ${ri.streak} 日前十</span>`:''}${starBtn(r.g.id)}
   </a>`;
 }
 const PAGE = 20;
@@ -550,12 +580,116 @@ function stockRow(code, opts={}){
     <div class="px">${x?fmtPx(x.p):''}</div>${pc}${opts.tail||''}</div>`;
 }
 
+/* ========= 關注族群與走勢 ========= */
+const RANGES=[10,20,60,120];
+function starBtn(id){ const on=S.follow.includes(id);
+  return `<button class="star ${on?'on':''}" data-id="${esc(id)}" onclick="toggleFollow(event,this.dataset.id)" aria-label="${on?'取消關注':'關注這個族群'}" aria-pressed="${on}">${on?'★':'☆'}</button>`; }
+function toggleFollow(e,id){
+  if(e){ e.preventDefault(); e.stopPropagation(); }
+  const on=S.follow.includes(id);
+  S.follow = on? S.follow.filter(x=>x!==id) : [...S.follow,id];
+  LS.set('follow',S.follow); toast(on?'已取消關注':'已加入關注'); render(true);
+}
+function addFollow(id){ if(id && !S.follow.includes(id)) toggleFollow(null,id); }
+function setRange(n){ S.range=n; LS.set('range',n); render(true); }
+function setTmode(m){ S.tmode=m; LS.set('tmode',m); render(true); }
+
+/* 由舊到新：每天的名次、當日平均漲幅、從區間第一天起累計的漲幅 */
+function series(id, n){
+  const layer=layerOf(id), out=[]; let cum=1;
+  for(const d of S.dates.slice(0,n).filter(d=>DAYS[d]).reverse()){
+    const c=calcGroups(d,layer), i=c.avg.findIndex(r=>r.g.id===id);
+    if(i<0) continue;
+    cum*=1+c.avg[i].avg/100;
+    out.push({d, rank:i+1, of:c.avg.length, avg:c.avg[i].avg, cum:(cum-1)*100});
+  }
+  return out;
+}
+function trendCtl(){
+  const on=(a,b)=>a===b?'on':'';
+  return `<div class="row" style="gap:8px;margin-bottom:8px">
+    <div class="seg" style="flex:1;margin:0"><button class="${on(S.tmode,'rank')}" onclick="setTmode('rank')">名次</button><button class="${on(S.tmode,'cum')}" onclick="setTmode('cum')">累計漲幅</button></div>
+    <div class="seg" style="flex:1.3;margin:0">${RANGES.map(n=>`<button class="${on(S.range,n)}" onclick="setRange(${n})">${n}日</button>`).join('')}</div></div>
+    ${S.dates.length<S.range?`<p class="note" style="margin:0 0 8px">${histBusy?'歷史資料讀取中…':`目前累積 ${S.dates.length} 個交易日，走勢先畫這些天。`}</p>`:''}`;
+}
+const TREND={}; let trendN=0;
+function trendSvg(ser, h){
+  if(ser.length<2) return `<div class="empty" style="padding:18px 0">至少要有 2 個交易日的資料才能畫走勢</div>`;
+  const W=340, L=42, R=10, T=10, B=18, rank=S.tmode==='rank';
+  const v=ser.map(p=>rank?p.rank:p.cum);
+  let lo,hi;
+  if(rank){ lo=1; hi=Math.max(...ser.map(p=>p.of)); }
+  else { lo=Math.min(0,...v); hi=Math.max(0,...v); const pad=(hi-lo||1)*.08; lo-=pad; hi+=pad; }
+  const X=i=>L+(W-L-R)*i/(ser.length-1);
+  const Y=x=>rank? T+(h-T-B)*(x-lo)/((hi-lo)||1) : T+(h-T-B)*(hi-x)/((hi-lo)||1);
+  const pts=v.map((x,i)=>[X(i),Y(x)]);
+  const ticks=rank? (Y(10)-Y(1)<12?[10,hi]:[1,10,hi]).filter((x,i,a)=>a.indexOf(x)===i&&x<=hi) : [Math.max(...v),0,Math.min(...v)].filter((x,i,a)=>x===0||Math.abs(Y(x)-Y(0))>12).filter((x,i,a)=>a.indexOf(x)===i);
+  const key='t'+(++trendN); TREND[key]={ser,pts,W};
+  const last=pts[pts.length-1], line=a=>a.map(p=>p.map(x=>x.toFixed(1)).join(',')).join(' ');
+  // 每日名次跳動大，名次圖加畫 5 日平均看方向
+  const ma = rank&&ser.length>=10 ? v.map((x,i)=>[X(i), Y(v.slice(i-4,i+1).reduce((a,b)=>a+b,0)/5)]).slice(4) : null;
+  return `<div class="trend" id="${key}"><svg viewBox="0 0 ${W} ${h}" role="img" aria-label="${rank?'名次':'累計漲幅'}走勢">
+    ${ticks.map(t=>`<line x1="${L}" x2="${W-R}" y1="${Y(t)}" y2="${Y(t)}" class="grid-l"/><text x="${L-5}" y="${Y(t)+3.5}" text-anchor="end">${rank?'#'+t:(t>0?'+':'')+t.toFixed(t===0?0:1)+'%'}</text>`).join('')}
+    <text x="${L}" y="${h-4}">${md(ser[0].d)}</text><text x="${W-R}" y="${h-4}" text-anchor="end">${md(ser[ser.length-1].d)}</text>
+    <polyline points="${line(pts)}" class="tl ${ma?'raw':''}"/>${ma?`<polyline points="${line(ma)}" class="tl"/>`:''}
+    <circle cx="${last[0]}" cy="${last[1]}" r="4" class="td"/>
+    <g class="cur" style="display:none"><line y1="${T}" y2="${h-B}" class="cl"/><circle r="5" class="td"/></g>
+  </svg><div class="tip"></div></div>`;
+}
+/* 手指在走勢圖上滑動時顯示當天數字 */
+function trendMove(e){
+  const el=e.target.closest&&e.target.closest('.trend'); if(!el||!TREND[el.id]) return;
+  const {ser,pts,W}=TREND[el.id], box=el.getBoundingClientRect(), x=(e.clientX-box.left)/box.width*W;
+  let k=0; pts.forEach((p,i)=>{ if(Math.abs(p[0]-x)<Math.abs(pts[k][0]-x)) k=i; });
+  const p=ser[k], g=el.querySelector('.cur'), tip=el.querySelector('.tip');
+  g.style.display=''; const l=g.querySelector('line'); l.setAttribute('x1',pts[k][0]); l.setAttribute('x2',pts[k][0]);
+  const c=g.querySelector('circle'); c.setAttribute('cx',pts[k][0]); c.setAttribute('cy',pts[k][1]);
+  tip.textContent=`${md(p.d)}　第 ${p.rank} 名　當日 ${fmtPct(p.avg)}　累計 ${fmtPct(p.cum)}`; tip.style.display='block';
+}
+function trendOff(){ document.querySelectorAll('.trend .cur,.trend .tip').forEach(x=>x.style.display='none'); }
+document.addEventListener('pointerdown',e=>{ trendOff(); trendMove(e); });
+document.addEventListener('pointermove',e=>{ if(e.pointerType==='mouse'||e.buttons) trendMove(e); });
+
+function rankChg(ser,k){
+  if(ser.length<=k) return '<span class="flat">—</span>';
+  const d=ser[ser.length-1-k].rank-ser[ser.length-1].rank;
+  return d>0?`<span class="up">▲${d}</span>`:d<0?`<span class="down">▼${-d}</span>`:'<span class="flat">持平</span>';
+}
+function trendStats(ser){
+  const best=Math.min(...ser.map(p=>p.rank)), top=ser.filter(p=>p.rank<=10).length, z=ser[ser.length-1];
+  return `<div class="stats"><div><small>比前日</small>${rankChg(ser,1)}</div><div><small>比 5 日前</small>${rankChg(ser,5)}</div>
+    <div><small>前十天數</small>${top}/${ser.length}</div><div><small>最佳名次</small>#${best}</div><div><small>累計</small><span class="${cls(z.cum)}">${fmtPct(z.cum)}</span></div></div>`;
+}
+function renderFollow(){
+  ensureHist(S.range);
+  let body = S.err? `<div class="err">${esc(S.err)}</div>`:'';
+  const opt=g=>S.follow.includes(g.id)?'':`<option value="${esc(g.id)}">${esc(g.name)}</option>`;
+  const cats=[...CATS,...(S.groups.some(g=>!CATS.includes(g.cat))?['自訂']:[])];
+  body += `<div class="field"><select onchange="addFollow(this.value)" aria-label="新增關注族群"><option value="">＋ 新增關注族群…</option>
+    ${cats.map(c=>`<optgroup label="${esc(c)}">${S.groups.filter(g=>c==='自訂'?!CATS.includes(g.cat):g.cat===c).map(opt).join('')}</optgroup>`).join('')}
+    <optgroup label="官方產業">${industryGroups().map(opt).join('')}</optgroup></select></div>`;
+  const list=S.follow.map(id=>({g:findGroup(id),id})).filter(x=>x.g).map(x=>({...x,ser:series(x.id,S.range)}));
+  if(!list.length) body += `<div class="empty">還沒有關注的族群<br>從上面選一個，或在族群卡片點 ☆</div>`;
+  else{
+    body += trendCtl();
+    list.sort((a,b)=>(a.ser.length?a.ser[a.ser.length-1].rank:999)-(b.ser.length?b.ser[b.ser.length-1].rank:999));
+    body += list.map(({g,id,ser})=>{
+      const z=ser[ser.length-1];
+      return `<section class="fcard"><div class="row between"><a class="fname" href="#/g/${encodeURIComponent(id)}">${esc(g.name)}${g.ind?' <span class="chip ind">產業</span>':''} ›</a>${starBtn(id)}</div>
+        ${z?`<div class="fnow"><b>#${z.rank}</b><small>／${z.of}</small><span class="${cls(z.avg)}">當日 ${fmtPct(z.avg)}</span></div>${trendSvg(ser,120)}${trendStats(ser)}`:'<div class="empty">沒有資料</div>'}</section>`;
+    }).join('');
+    body += `<p class="note">名次依「當日平均漲幅」排，題材和產業分開排名。名次圖的淺線是每日名次，深線是 5 日平均。手指按住走勢圖滑動，可看每天的數字。累計漲幅從所選區間的第一天算起。</p>`;
+  }
+  $app.innerHTML = header('關注族群') + `<main>${body}</main>`;
+}
+
 function renderGroup(id){
+  ensureHist(S.range);
   const g=findGroup(id), layer=layerOf(id);
   if(!g){ $app.innerHTML=header('族群')+'<main><div class="empty">找不到這個族群</div></main>'; return; }
   const r=calcGroups(null,layer).rows.find(x=>x.g.id===id);
   const codes=(g.ind?g.stocks.filter(c=>q(c)):g.stocks.slice()).sort((a,b)=>((q(b)||{pct:-999}).pct)-((q(a)||{pct:-999}).pct));
-  const back=`<div style="margin-top:8px"><button class="back" onclick="history.length>1?history.back():(location.hash='#/')">‹ 返回族群</button></div>`;
+  const back=`<div style="margin-top:8px"><button class="back" onclick="history.length>1?history.back():(location.hash='#/')">‹ 返回</button><button class="back" style="float:right" data-id="${esc(id)}" onclick="toggleFollow(event,this.dataset.id)">${S.follow.includes(id)?'★ 已關注':'☆ 關注'}</button></div>`;
   let body = S.err? `<div class="err">${esc(S.err)}</div>`:'';
   if(r){
     body += `<div class="sum">
@@ -564,14 +698,10 @@ function renderGroup(id){
       <div><small>漲停</small><span class="up">${r.lu}</span></div>
       <div><small>成交(億)</small><span>${yi(r.amt)}</span></div></div>`;
   }
-  // 近 5 個交易日的族群平均漲幅
-  const hist = S.dates.slice(0,5).filter(d=>DAYS[d]).map(d=>{
-    const x=calcGroups(d,layer).rows.find(y=>y.g.id===id); const rk=calcGroups(d,layer).avg.findIndex(y=>y.g.id===id);
-    return x? `<span class="chip">${md(d)} <span class="${cls(x.avg)}">${fmtPct(x.avg)}</span> · 第${rk+1}</span>` : '';
-  }).join('');
-  if(hist) body += `<div class="sec" style="margin-top:4px">近 5 個交易日（平均漲幅・名次）</div><div class="chips" style="margin:0 0 12px">${hist}</div>`;
+  const ser=series(id,S.range);
+  if(ser.length) body += trendCtl()+`<section class="fcard">${trendSvg(ser,140)}${trendStats(ser)}</section>`;
   body += `<div class="list">${codes.map(c=>stockRow(c)).join('')}</div>`;
-  body += `<p class="note" style="margin-top:12px">${g.ind?'官方產業分類，自動涵蓋所有上市櫃股票，不需編輯。':'成分股可在「設定 → 編輯族群」調整。'}</p>`;
+  body += `<p class="note" style="margin-top:12px">名次圖的淺線是每日名次，深線是 5 日平均。${g.ind?'官方產業分類，自動涵蓋所有上市櫃股票，不需編輯。':'成分股可在「設定 → 編輯族群」調整。'}</p>`;
   $app.innerHTML = header(esc(g.name), back) + `<main>${body}</main>`;
 }
 
@@ -619,7 +749,7 @@ function renderSettings(){
     <div class="sec">說明</div>
     <p class="note">• 資料來源：證交所與櫃買中心的每日收盤資料，交易日約 16:00 與 18:00 自動更新；興櫃與 ETF 不在範圍內。<br>
     • 「題材」是整理出來的分類，可以編輯；「產業」是官方分類，涵蓋所有上市櫃股票。⚠︎ 代表該代號查無收盤資料。<br>
-    • 名次變化與「連 N 日前十」用伺服器保存的近 30 個交易日資料計算，依目前的族群設定重算。<br>
+    • 首頁排名只看最新一個交易日的漲幅。名次變化、「連 N 日前十」與關注走勢用 GitHub 上保存的歷史資料計算，依目前的族群設定重算。<br>
     • 漲停判斷以昨收 ×1.1 依升降單位推算，新股或特殊交易股票可能有誤差。<br>
     • 本工具僅供看盤參考，不構成投資建議。</p>`;
   $app.innerHTML = header('設定') + `<main>${body}</main>`;
@@ -633,7 +763,7 @@ function addStock(i){
   if(!S.groups[i].stocks.includes(code)) S.groups[i].stocks.push(code);
   saveGroups(); S.openG=S.groups[i].id; render(true);
 }
-function delG(i){ if(!confirm('刪除「'+S.groups[i].name+'」？')) return; S.groups.splice(i,1); saveGroups(); render(true); }
+function delG(i){ if(!confirm('刪除「'+S.groups[i].name+'」？')) return; const gid=S.groups[i].id; S.follow=S.follow.filter(x=>x!==gid); LS.set('follow',S.follow); S.groups.splice(i,1); saveGroups(); render(true); }
 function newG(){
   const v=(document.getElementById('newg').value||'').trim(); if(!v) return toast('請輸入族群名稱');
   const id='u'+Date.now().toString(36); S.groups.push({id,cat:'自訂',name:v,stocks:[]}); S.openG=id; saveGroups(); render(true);

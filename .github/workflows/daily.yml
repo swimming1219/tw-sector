@@ -4,7 +4,12 @@ on:
   schedule:
     # 台灣時間週一至週五 15:50、17:50、20:50（UTC 07:50、09:50、12:50）
     - cron: "50 7,9,12 * * 1-5"
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      backfill_days:
+        description: "回補歷史：總共要有幾個交易日（只更新今天就留空）"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -16,13 +21,16 @@ concurrency:
 jobs:
   fetch:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: 抓收盤資料
-        run: python scripts/fetch_daily.py
+        run: python -u scripts/fetch_daily.py
+        env:
+          BACKFILL_DAYS: ${{ inputs.backfill_days }}
       - name: 存回 repo
         run: |
           git config user.name "github-actions[bot]"
