@@ -40,7 +40,7 @@ def _download(url, timeout):
     return json.loads(raw.decode("utf-8-sig"))
 
 
-def get(url, tries=4, timeout=90):
+def get(url, tries=4, timeout=90, wait=15):
     """下載 JSON；逾時或連線失敗會等一下再重試。"""
     if MOCK:
         with open(os.path.join(MOCK, url.rsplit("/", 1)[1] + ".json"), encoding="utf-8") as f:
@@ -53,7 +53,7 @@ def get(url, tries=4, timeout=90):
             last = e
             print(f"讀取失敗（第 {i + 1} 次）：{url} → {e}")
             if i < tries - 1:
-                time.sleep(15 * (i + 1))
+                time.sleep(wait * (i + 1))
     raise last
 
 
@@ -255,7 +255,7 @@ def update_industry(codes):
 
 def tpex_from_website(ymd):
     """櫃買中心網站指定日期的收盤行情。"""
-    j = get(f"{TPEX_WEB}?date={ymd[:4]}/{ymd[4:6]}/{ymd[6:]}&type=EW&response=json", tries=3)
+    j = get(f"{TPEX_WEB}?date={ymd[:4]}/{ymd[4:6]}/{ymd[6:]}&type=EW&response=json", tries=8, wait=3)  # 常傳到一半斷線，多試幾次
     if j.get("date") and roc_to_ymd(j["date"]) not in ("", ymd):
         print(f"上櫃回傳的日期不符：要 {ymd}，拿到 {j['date']}")
         return None
@@ -325,8 +325,8 @@ def backfill(want):
         if not tp:
             fails += 1
             print(f"{ymd} 資料不完整，跳過")
-            if fails >= 3:
-                print("連續失敗 3 次，先停止；已補好的會保留")
+            if fails >= 5:
+                print("連續失敗 5 天，先停止；已補好的會保留")
                 break
             continue
         fails = 0
