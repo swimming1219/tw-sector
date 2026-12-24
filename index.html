@@ -88,6 +88,13 @@ a.chip{color:var(--ink)}
 .trend .tl.raw{stroke:#b9c2ce;stroke-width:1.25}
 .trend .td{fill:var(--navy);stroke:#fff;stroke-width:2} .trend .cl{stroke:#9ca3af;stroke-width:1}
 .trend .tip{display:none;position:absolute;left:0;right:0;top:-14px;margin:auto;width:max-content;max-width:100%;background:#1f2937;color:#fff;font-size:12px;padding:4px 9px;border-radius:8px;pointer-events:none;white-space:nowrap}
+a.li{color:inherit}
+.li[onclick]{cursor:pointer}
+.px-top{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;font-weight:600} .px-top b{font-size:32px;font-variant-numeric:tabular-nums}
+.legend{display:flex;gap:14px;font-size:11px;color:var(--sub);margin-bottom:4px} .legend i{display:inline-block;width:14px;height:0;border-top:2.5px solid;vertical-align:3px;margin-right:4px}
+.legend .k0{border-color:#2f5f9e} .legend .k1{border-color:#d68a2e} .legend .k2{border-color:#8a5fb0}
+.trend .tl.k0{stroke:#2f5f9e} .trend .tl.m1{stroke:#d68a2e;stroke-width:1.5} .trend .tl.m2{stroke:#8a5fb0;stroke-width:1.5} .trend .td.k0{fill:#2f5f9e} .trend .vb{fill:#b9c2ce}
+.tb{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums} .tb th{font-weight:400;font-size:11px;color:var(--sub)} .tb th,.tb td{text-align:right;padding:6px 0;border-bottom:1px solid #f0ece4;white-space:nowrap} .tb th:first-child,.tb td:first-child{text-align:left;max-width:110px;overflow:hidden;text-overflow:ellipsis} .tb tr:last-child td{border-bottom:0} .tb .tot td{font-weight:600}
 .stats{display:grid;grid-template-columns:repeat(5,auto);justify-content:space-between;margin-top:8px;font-size:13px;font-weight:600}
 .stats small{display:block;font-size:11px;font-weight:400;color:var(--sub)}
 .sum{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:4px 0 12px}
@@ -458,7 +465,7 @@ async function ensureHist(n){
   const get=async d=>{ try{ const r=await fetch('data/'+d+'.json',{cache:'force-cache'}); if(r.ok) DAYS[d]=await r.json(); }catch(e){} };
   for(let i=0;i<need.length;i+=6) await Promise.all(need.slice(i,i+6).map(get));
   histBusy=false;
-  const r=route(); if(r==='/follow'||r.startsWith('/g/')) render();
+  const r=route(); if(r==='/follow'||r.startsWith('/g/')||r.startsWith('/s/')) render();
 }
 document.addEventListener('visibilitychange',()=>{
   if(!document.hidden && Date.now()-S.lastFetch > 20*60000) refresh(false);
@@ -474,14 +481,24 @@ function render(force){
   if(!force && editing()){ pendingRender=true; return; }
   const r=route();
   document.querySelectorAll('nav.tabs a').forEach(a=>a.classList.toggle('on',
-    (a.dataset.tab==='home' && (r==='/'||r.startsWith('/g/'))) || (a.dataset.tab==='watch'&&r==='/watch') || (a.dataset.tab==='follow'&&r==='/follow') || (a.dataset.tab==='settings'&&r==='/settings')));
+    (a.dataset.tab==='home' && (r==='/'||r.startsWith('/g/')||r.startsWith('/s/'))) || (a.dataset.tab==='watch'&&r==='/watch') || (a.dataset.tab==='follow'&&r==='/follow') || (a.dataset.tab==='settings'&&r==='/settings')));
   if(r.startsWith('/g/')) return renderGroup(decodeURIComponent(r.slice(3)));
+  if(r.startsWith('/s/')) return renderStock(decodeURIComponent(r.slice(3)));
   if(r==='/watch') return renderWatch();
   if(r==='/follow') return renderFollow();
   if(r==='/settings') return renderSettings();
   return renderHome();
 }
-window.addEventListener('hashchange',()=>{ render(true); window.scrollTo(0,0); });
+/* 返回上一頁時回到原本捲動的位置 */
+if('scrollRestoration' in history) history.scrollRestoration='manual';
+const navStack=[route()], scrollPos={}; let navBusy=false;
+window.addEventListener('scroll',()=>{ if(!navBusy) scrollPos[navStack[navStack.length-1]]=window.scrollY; },{passive:true});
+window.addEventListener('hashchange',()=>{
+  navBusy=true; const r=route(), back=navStack.length>1&&navStack[navStack.length-2]===r;
+  if(back) navStack.pop(); else navStack.push(r);
+  render(true); window.scrollTo(0, back?(scrollPos[r]||0):0);
+  setTimeout(()=>{ navBusy=false; },60);
+});
 
 function statusLine(){
   const spin = S.loading ? '<span class="spin">↻</span> 讀取中… ' : '';
@@ -575,7 +592,7 @@ function stockRow(code, opts={}){
   const pc = x? `<div class="pc ${cls(x.pct)}">${fmtPct(x.pct)}</div>` : `<div class="pc flat">${notFound(code)?'查無':'—'}</div>`;
   const tags = x? (x.lu?'<span class="tag">漲停</span>':'')+(x.ld?'<span class="tag dn">跌停</span>':'') : '';
   const subline = opts.sub!==undefined ? opts.sub : (x? `成交約 ${yi(x.amt)} 億`:'');
-  return `<div class="li"><div class="nm"><div>${esc(nameOf(code))}<span class="code">${esc(code)}</span>${tags}</div>
+  return `<div class="li" onclick="openStock(event,'${esc(code)}')"><div class="nm"><div><a href="#/s/${esc(code)}">${esc(nameOf(code))}</a><span class="code">${esc(code)}</span>${tags}</div>
     ${subline?`<div class="sub">${subline}</div>`:''}${opts.chips||''}</div>
     <div class="px">${x?fmtPx(x.p):''}</div>${pc}${opts.tail||''}</div>`;
 }
@@ -644,7 +661,7 @@ function trendMove(e){
   const p=ser[k], g=el.querySelector('.cur'), tip=el.querySelector('.tip');
   g.style.display=''; const l=g.querySelector('line'); l.setAttribute('x1',pts[k][0]); l.setAttribute('x2',pts[k][0]);
   const c=g.querySelector('circle'); c.setAttribute('cx',pts[k][0]); c.setAttribute('cy',pts[k][1]);
-  tip.textContent=`${md(p.d)}　第 ${p.rank} 名　當日 ${fmtPct(p.avg)}　累計 ${fmtPct(p.cum)}`; tip.style.display='block';
+  tip.textContent=TREND[el.id].fmt? TREND[el.id].fmt(p) : `${md(p.d)}　第 ${p.rank} 名　當日 ${fmtPct(p.avg)}　累計 ${fmtPct(p.cum)}`; tip.style.display='block';
 }
 function trendOff(){ document.querySelectorAll('.trend .cur,.trend .tip').forEach(x=>x.style.display='none'); }
 document.addEventListener('pointerdown',e=>{ trendOff(); trendMove(e); });
@@ -703,6 +720,106 @@ function renderGroup(id){
   body += `<div class="list">${codes.map(c=>stockRow(c)).join('')}</div>`;
   body += `<p class="note" style="margin-top:12px">名次圖的淺線是每日名次，深線是 5 日平均。${g.ind?'官方產業分類，自動涵蓋所有上市櫃股票，不需編輯。':'成分股可在「設定 → 編輯族群」調整。'}</p>`;
   $app.innerHTML = header(esc(g.name), back) + `<main>${body}</main>`;
+}
+
+/* ========= 個股頁 ========= */
+function openStock(e,code){ if(e.target.closest('a,button,select,input')) return; location.hash='#/s/'+code; }
+let FUND=null, INST=null, extraFor='';
+async function ensureExtra(){
+  if(!latest() || extraFor===latest()+S.updated) return;
+  extraFor=latest()+S.updated;
+  const get=async p=>{ try{ return await loadJSON(p); }catch(e){ return null; } };
+  [FUND,INST]=await Promise.all([get('data/fund.json'),get('data/inst.json')]);
+  if(route().startsWith('/s/')) render();
+}
+function toggleWatch(code){ const on=S.watch.includes(code); S.watch=on?S.watch.filter(c=>c!==code):[code,...S.watch]; LS.set('watch',S.watch); toast(on?'已移除自選':'已加入自選'); render(true); }
+/* 由舊到新的每日收盤，附 5 日與 20 日均價 */
+function stockSeries(code){
+  const a=S.dates.filter(d=>DAYS[d]).reverse().map(d=>({d,...(q(code,d)||{}),tx:DAYS[d].taiex&&DAYS[d].taiex.c})).filter(p=>p.p!=null);
+  const ma=(i,n)=>i<n-1?null:a.slice(i-n+1,i+1).reduce((s,p)=>s+p.p,0)/n;
+  a.forEach((p,i)=>{ p.m5=ma(i,5); p.m20=ma(i,20); });
+  return a;
+}
+function priceSvg(ser){
+  if(ser.length<2) return `<div class="empty" style="padding:18px 0">至少要有 2 個交易日的資料才能畫走勢</div>`;
+  const W=340,L=42,R=10,T=10,H=140,V0=152,VH=34,h=204;
+  const vals=ser.flatMap(p=>[p.p,p.m5,p.m20]).filter(x=>x!=null);
+  let lo=Math.min(...vals), hi=Math.max(...vals); const pad=(hi-lo||hi*.02)*.05; lo-=pad; hi+=pad;
+  const X=i=>L+(W-L-R)*i/(ser.length-1), Y=v=>T+(H-T)*(hi-v)/(hi-lo), mx=Math.max(...ser.map(p=>p.amt),1);
+  const line=k=>ser.map((p,i)=>p[k]==null?null:`${X(i).toFixed(1)},${Y(p[k]).toFixed(1)}`).filter(Boolean).join(' ');
+  const pts=ser.map((p,i)=>[X(i),Y(p.p)]), bw=Math.max(1,Math.min(10,(W-L-R)/ser.length-1.5));
+  const cl=ser.map(p=>p.p), mxp=Math.max(...cl), mnp=Math.min(...cl), ticks=Math.abs(Y(mxp)-Y(mnp))>14?[mxp,mnp]:[mxp];
+  const key='t'+(++trendN);
+  TREND[key]={ser,pts,W,fmt:p=>`${md(p.d)}　收 ${fmtPx(p.p)}　${fmtPct(p.pct)}　成交 ${yi(p.amt)} 億`};
+  const z=pts[pts.length-1];
+  return `<div class="legend"><span><i class="k0"></i>收盤價</span><span><i class="k1"></i>5 日均價</span><span><i class="k2"></i>20 日均價</span></div>
+  <div class="trend" id="${key}"><svg viewBox="0 0 ${W} ${h}" role="img" aria-label="收盤價與成交額走勢">
+    ${ticks.map(t=>`<line x1="${L}" x2="${W-R}" y1="${Y(t)}" y2="${Y(t)}" class="grid-l"/><text x="${L-5}" y="${Y(t)+3.5}" text-anchor="end">${fmtPx(t)}</text>`).join('')}
+    ${ser.map((p,i)=>{ const b=Math.max(1,VH*p.amt/mx); return `<rect x="${(X(i)-bw/2).toFixed(1)}" y="${(V0+VH-b).toFixed(1)}" width="${bw.toFixed(1)}" height="${b.toFixed(1)}" class="vb"/>`; }).join('')}
+    <text x="${L-8}" y="${V0+8}" text-anchor="end">成交額</text>
+    <text x="${L}" y="${h-4}">${md(ser[0].d)}</text><text x="${W-R}" y="${h-4}" text-anchor="end">${md(ser[ser.length-1].d)}</text>
+    <polyline points="${line('m20')}" class="tl m2"/><polyline points="${line('m5')}" class="tl m1"/><polyline points="${line('p')}" class="tl k0"/>
+    <circle cx="${z[0]}" cy="${z[1]}" r="4" class="td k0"/>
+    <g class="cur" style="display:none"><line y1="${T}" y2="${V0+VH}" class="cl"/><circle r="5" class="td k0"/></g>
+  </svg><div class="tip"></div></div>`;
+}
+const pctSpan=v=>v==null?'<span class="flat">—</span>':`<span class="${cls(v)}">${fmtPct(v)}</span>`;
+const lots=v=>`<span class="${cls(v)}">${v>0?'+':''}${v.toLocaleString()}</span>`;
+function instHtml(code, mk){
+  if(!INST) return '';
+  const ds=S.dates.filter(d=>(INST.have[d]||'').includes(mk)).slice(0,10);
+  if(!ds.length) return '';
+  const rows=ds.map(d=>({d,v:(INST.d[d]||{})[code]||[0,0,0]}));
+  const run=k=>{ const s=Math.sign(rows[0].v[k]); if(!s) return ''; let n=0; for(const r of rows){ if(Math.sign(r.v[k])===s) n++; else break; } return n>1?`連 ${n}${n===rows.length?'+':''} 日${s>0?'買超':'賣超'}`:(s>0?'買超':'賣超'); };
+  const sum=k=>rows.reduce((a,r)=>a+r.v[k],0), tot=v=>v[0]+v[1]+v[2];
+  return `<div class="sec">三大法人買賣超（張）</div><div class="fcard"><p class="note" style="margin:0 0 8px;padding:0">外資${run(0)||'無進出'}　投信${run(1)||'無進出'}</p>
+    <table class="tb"><tr><th>日期</th><th>外資</th><th>投信</th><th>自營商</th><th>合計</th></tr>
+    ${rows.slice(0,5).map(r=>`<tr><td>${md(r.d)}</td>${r.v.map(x=>`<td>${lots(x)}</td>`).join('')}<td>${lots(tot(r.v))}</td></tr>`).join('')}
+    ${rows.length>1?`<tr class="tot"><td>近 ${rows.length} 日</td><td>${lots(sum(0))}</td><td>${lots(sum(1))}</td><td>${lots(sum(2))}</td><td>${lots(sum(0)+sum(1)+sum(2))}</td></tr>`:''}</table></div>`;
+}
+function fundHtml(code){
+  if(!FUND) return '';
+  const pe=(FUND.pe||{})[code], rev=(FUND.rev||{})[code]; let b='';
+  const f=(v,u)=>v==null||v===0&&u!=='%'?'—':v.toFixed(2)+(u||'');
+  if(pe) b+=`<div class="sec">評價</div><div class="sum" style="grid-template-columns:repeat(3,1fr);margin:0"><div><small>本益比</small><span>${f(pe[0])}</span></div><div><small>殖利率</small><span>${f(pe[1],'%')}</span></div><div><small>股價淨值比</small><span>${f(pe[2])}</span></div></div>`;
+  if(rev&&rev.length) b+=`<div class="sec">月營收</div><div class="fcard"><table class="tb"><tr><th>月份</th><th>營收(億)</th><th>月增</th><th>年增</th><th>累計年增</th></tr>
+    ${rev.map(r=>`<tr><td>${r[0].slice(0,4)}/${r[0].slice(4)}</td><td>${(r[1]/100).toFixed(r[1]>=10000?0:2)}</td>${[2,3,4].map(i=>`<td>${r[i]==null?'—':`<span class="${cls(r[i])}">${r[i]>0?'+':''}${r[i].toFixed(1)}%</span>`}</td>`).join('')}</tr>`).join('')}</table></div>`;
+  return b;
+}
+function renderStock(code){
+  ensureHist(Math.max(S.range+20,61)); ensureExtra();
+  const x=q(code), on=S.watch.includes(code);
+  const top=`<div style="margin-top:8px"><button class="back" onclick="history.length>1?history.back():(location.hash='#/')">‹ 返回</button><button class="back" style="float:right" onclick="toggleWatch('${esc(code)}')">${on?'★ 已加自選':'☆ 加入自選'}</button></div>`;
+  const all=stockSeries(code);
+  if(!all.length){ $app.innerHTML=header(esc(code),top)+`<main><div class="empty">${S.loading?'讀取中…':'查無這檔股票的收盤資料'}</div></main>`; return; }
+  const last=all[all.length-1], mk=((DAYS[last.d].s[code]||[])[5])||'t', ser=all.slice(-S.range);
+  const chg=last.p-last.p/(1+last.pct/100);
+  let b=S.err?`<div class="err">${esc(S.err)}</div>`:'';
+  b+=`<div class="px-top"><b class="${cls(last.pct)}">${fmtPx(last.p)}</b><span class="${cls(last.pct)}">${chg>0?'▲':chg<0?'▼':''} ${fmtPx(Math.abs(chg))}（${fmtPct(last.pct)}）</span>${last.lu?'<span class="tag">漲停</span>':''}${last.ld?'<span class="tag dn">跌停</span>':''}</div>`;
+  if(!x) b+=`<p class="note">最新交易日沒有成交資料，以下為 ${md(last.d)} 的收盤價。</p>`;
+  const on2=(a,c)=>a===c?'on':'';
+  b+=`<div class="seg" style="margin:8px 0">${RANGES.map(n=>`<button class="${on2(S.range,n)}" onclick="setRange(${n})">${n}日</button>`).join('')}</div>`;
+  if(S.dates.length<S.range) b+=`<p class="note" style="margin:0 0 8px">目前累積 ${S.dates.length} 個交易日，走勢先畫這些天。</p>`;
+  const cl=ser.map(p=>p.p), hi=Math.max(...cl), lo=Math.min(...cl);
+  const prev5=all.slice(-6,-1), av=prev5.length?prev5.reduce((s,p)=>s+p.amt,0)/prev5.length:0;
+  b+=`<section class="fcard">${priceSvg(ser)}<div class="stats"><div><small>區間最高</small>${fmtPx(hi)}</div><div><small>區間最低</small>${fmtPx(lo)}</div><div><small>距最高</small>${pctSpan((last.p/hi-1)*100)}</div><div><small>成交額</small>${yi(last.amt)} 億</div><div><small>量能</small>${av?(last.amt/av).toFixed(1)+' 倍':'—'}</div></div></section>`;
+  // 與大盤、族群比較
+  const gs=[...groupsOf(code)]; const ind=findGroup('i:'+indOf(code)); if(ind) gs.push(ind);
+  const cmp=gs[0], per=[5,20,60];
+  const ret=n=>all.length>n?(last.p/all[all.length-1-n].p-1)*100:null;
+  const txr=n=>{ const a=all.length>n&&all[all.length-1-n].tx; return a&&last.tx?(last.tx/a-1)*100:null; };
+  const gr=n=>{ if(!cmp||all.length<=n) return null; const s=series(cmp.id,n); return s.length===n?s[n-1].cum:null; };
+  b+=`<div class="sec">期間漲跌</div><div class="fcard"><table class="tb"><tr><th></th>${per.map(n=>`<th>近 ${n} 日</th>`).join('')}</tr>
+    <tr><td>${esc(nameOf(code))}</td>${per.map(n=>`<td>${pctSpan(ret(n))}</td>`).join('')}</tr><tr><td>加權指數</td>${per.map(n=>`<td>${pctSpan(txr(n))}</td>`).join('')}</tr>
+    ${cmp?`<tr><td>${esc(cmp.name)}</td>${per.map(n=>`<td>${pctSpan(gr(n))}</td>`).join('')}</tr>`:''}</table></div>`;
+  b+=instHtml(code,mk)+fundHtml(code);
+  if(gs.length) b+=`<div class="sec">所屬族群（今日在族群內的漲幅名次）</div><div class="list">${gs.map(g=>{
+    const cs=g.stocks.filter(c=>q(c)).sort((a,c)=>q(c).pct-q(a).pct), i=cs.indexOf(code), r=calcGroups(null,layerOf(g.id)).rows.find(y=>y.g.id===g.id);
+    return `<a class="li" href="#/g/${encodeURIComponent(g.id)}"><div class="nm"><div>${esc(g.name)}${g.ind?' <span class="chip ind">產業</span>':''}</div></div><div class="px" style="width:auto;font-size:13px;color:var(--sub)">${i<0?'—':`第 ${i+1}／${cs.length}`}</div><div class="pc">${r?pctSpan(r.avg):''}</div></a>`; }).join('')}</div>`;
+  b+=`<div class="sec">每日收盤</div><div class="fcard"><table class="tb"><tr><th>日期</th><th>收盤</th><th>漲跌幅</th><th>成交(億)</th></tr>${all.slice(-10).reverse().map(p=>`<tr><td>${md(p.d)}（${wk(p.d)}）</td><td>${fmtPx(p.p)}</td><td>${pctSpan(p.pct)}</td><td>${yi(p.amt)}</td></tr>`).join('')}</table></div>`;
+  b+=`<a class="btn ghost more" style="text-align:center" target="_blank" rel="noopener" href="https://tw.stock.yahoo.com/quote/${esc(code)}.${mk==='o'?'TWO':'TW'}">在 Yahoo 股市看新聞與 K 線 ↗</a>
+    <p class="note" style="margin-top:12px">股價為收盤價，未還原除權息，除息日的漲跌會有落差。量能＝當日成交額÷前 5 日平均。均價需要累積足夠天數才會出現。僅供參考，不構成投資建議。</p>`;
+  $app.innerHTML=header(`${esc(nameOf(code)===code?last.n:nameOf(code))} <small style="font-size:14px;color:var(--sub);font-family:inherit">${esc(code)} ${mk==='o'?'上櫃':'上市'}</small>`,top)+`<main>${b}</main>`;
 }
 
 function renderWatch(){

@@ -13,12 +13,20 @@ TWSE_STOCKS = "https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL"
 TWSE_INDEX = "https://openapi.twse.com.tw/v1/exchangeReport/MI_INDEX"
 TWSE_COMPANY = "https://openapi.twse.com.tw/v1/opendata/t187ap03_L"      # 上市公司基本資料（含產業別）
 TPEX_COMPANY = "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap03_O"  # 上櫃公司基本資料（含產業別）
+TWSE_PE = "https://openapi.twse.com.tw/v1/exchangeReport/BWIBBU_ALL"     # 上市本益比、殖利率、淨值比
+TPEX_PE = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_peratio_analysis"
+TWSE_REV = "https://openapi.twse.com.tw/v1/opendata/t187ap05_L"          # 上市每月營收
+TPEX_REV = "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap05_O"
+TWSE_INST = "https://www.twse.com.tw/rwd/zh/fund/T86"                    # 上市三大法人買賣超
+TPEX_INST = "https://www.tpex.org.tw/www/zh-tw/insti/dailyTrade"
 TWSE_WEB = "https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX"
 TWSE_WEB_OLD = "https://www.twse.com.tw/exchangeReport/MI_INDEX"
 TPEX_STOCKS = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes"
 TPEX_BACKUP = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_quotes"  # 備用來源
 TPEX_WEB = "https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes"   # 上櫃指定日期收盤行情（回補歷史用）
 KEEP_DAYS = 250  # 約一年
+INST_DAYS = 10   # 三大法人保留的交易日數
+REV_MONTHS = 6   # 月營收保留的月數
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "data")
 MOCK = os.environ.get("MOCK_DIR")  # 測試用：從本機檔案讀
@@ -63,6 +71,13 @@ def num(s):
         return x
     except (ValueError, TypeError):
         return None
+
+
+def chg_num(s):
+    """漲跌欄位；除權息日官方只寫「除息」「除權」而沒有數字，當作平盤，股票才不會整檔消失。"""
+    t = re.sub(r"<[^>]*>|\s|\+", "", str(s))
+    x = num(t)
+    return 0.0 if x is None and "除" in t else x
 
 
 def roc_to_ymd(s):
@@ -209,7 +224,7 @@ def tpex_latest():
         code = str(r.get("SecuritiesCompanyCode", "")).strip()
         if not CODE_RE.match(code):
             continue
-        x = row(str(r.get("CompanyName", "")), num(r.get("Close")), num(r.get("Change")), num(r.get("TransactionAmount")))
+        x = row(str(r.get("CompanyName", "")), num(r.get("Close")), chg_num(r.get("Change")), num(r.get("TransactionAmount")))
         if x:
             stocks[code] = x + ["o"]
             d.add(roc_to_ymd(r.get("Date", "")))
@@ -270,7 +285,7 @@ def tpex_from_website(ymd):
             code = strip_html(r[ic])
             if not CODE_RE.match(code):
                 continue
-            chg = num(strip_html(r[ich]).replace("+", "").replace(" ", ""))
+            chg = chg_num(r[ich])
             x = row(strip_html(r[inm]), num(r[icl]), chg, num(r[iv]) if iv is not None else 0)
             if x:
                 stocks[code] = x + ["o"]
@@ -340,6 +355,137 @@ def backfill(want):
     print(f"回補完成：新增 {added} 天，目前共 {len(list_days())} 個交易日")
 
 
+def load_json(name, default):
+    path = os.path.join(DATA, name)
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    return default
+
+
+def save_json(name, obj):
+    with open(os.path.join(DATA, name), "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, separators=(",", ":"))
+
+
+def update_fundamentals():
+    """本益比／殖利率／淨值比、每月營收 → data/fund.json。每個市場各自更新，一邊失敗不影響另一邊。"""
+    fund = load_json("fund.json", {})
+    pe, rev = fund.setdefault("pe", {}), fund.setdefault("rev", {})
+    pe_date, checked = fund.setdefault("pe_date", {}), fund.setdefault("rev_checked", {})
+    latest, today = list_days()[0], datetime.now(TW).strftime("%Y%m%d")
+
+    for mk, url, kc, k1, k2, k3 in (
+        ("t", TWSE_PE, "Code", "PEratio", "DividendYield", "PBratio"),
+        ("o", TPEX_PE, "SecuritiesCompanyCode", "PriceEarningRatio", "YieldRatio", "PriceBookRatio")):
+        if pe_date.get(mk, "") >= latest:
+            continue
+        try:
+            n, d = 0, ""
+            for r in get(url, tries=4, wait=5):
+                code = str(r.get(kc, "")).strip()
+                if CODE_RE.match(code):
+                    pe[code] = [num(r.get(k1)), num(r.get(k2)), num(r.get(k3))]
+                    d = max(d, roc_to_ymd(r.get("Date", "")))
+                    n += 1
+            pe_date[mk] = d
+            print(f"本益比（{'上市' if mk == 't' else '上櫃'}）：{n} 檔，資料日期 {d}")
+        except Exception as e:
+            print("本益比讀取失敗（不影響收盤資料）：", e)
+
+    def pick(r, *words):
+        return next((v for k, v in r.items() if all(w in k for w in words)), None)
+
+    for mk, url in (("t", TWSE_REV), ("o", TPEX_REV)):
+        if checked.get(mk) == today:
+            continue
+        try:
+            n = 0
+            for r in get(url, tries=4, wait=5):
+                code = str(r.get("公司代號") or r.get("SecuritiesCompanyCode") or "").strip()
+                ym = str(r.get("資料年月") or "").strip()
+                cur = num(r.get("營業收入-當月營收"))
+                if not CODE_RE.match(code) or not re.match(r"^\d{5}$", ym) or cur is None:
+                    continue
+                rd = lambda v: None if num(v) is None else round(num(v), 1)
+                # [年月, 當月營收(百萬), 月增%, 年增%, 累計年增%]；官方單位為千元
+                item = [f"{int(ym[:3]) + 1911}{ym[3:]}", round(cur / 1000, 1), rd(pick(r, "上月比較增減")),
+                        rd(pick(r, "去年同月增減")), rd(pick(r, "累計", "前期比較增減"))]
+                hist = [x for x in rev.get(code, []) if x[0] != item[0]] + [item]
+                rev[code] = sorted(hist, reverse=True)[:REV_MONTHS]
+                n += 1
+            if n:
+                checked[mk] = today
+            print(f"月營收（{'上市' if mk == 't' else '上櫃'}）：{n} 檔")
+        except Exception as e:
+            print("月營收讀取失敗（不影響收盤資料）：", e)
+    save_json("fund.json", fund)
+
+
+def inst_twse(ymd):
+    j = get(f"{TWSE_INST}?date={ymd}&selectType=ALLBUT0999&response=json", tries=3, wait=5)
+    if str(j.get("stat", "")).upper() != "OK" or str(j.get("date", ymd)) != ymd:
+        return None
+    f = [strip_html(x) for x in j.get("fields") or []]
+    ix = lambda n: f.index(n)
+    cols = (ix("外陸資買賣超股數(不含外資自營商)"), ix("外資自營商買賣超股數"), ix("投信買賣超股數"), ix("自營商買賣超股數"), ix("三大法人買賣超股數"))
+    rows = []
+    for r in j.get("data") or []:
+        a, b, c, d, t = (num(r[i]) or 0 for i in cols)
+        rows.append((strip_html(r[ix("證券代號")]), a + b, c, d, t))
+    return rows
+
+
+def inst_tpex(ymd):
+    j = get(f"{TPEX_INST}?type=Daily&sect=EW&date={ymd[:4]}/{ymd[4:6]}/{ymd[6:]}&response=json", tries=8, wait=3)
+    if j.get("date") and roc_to_ymd(j["date"]) not in ("", ymd):
+        return None
+    for t in j.get("tables") or []:
+        data = t.get("data") or []
+        if data and len(data[0]) >= 24:
+            # 欄名重複，只能依位置：外資合計 10、投信 13、自營合計 22、三大法人合計 23
+            return [(strip_html(r[0]), num(r[10]) or 0, num(r[13]) or 0, num(r[22]) or 0, num(r[23]) or 0) for r in data]
+    return None
+
+
+def update_inst():
+    """三大法人買賣超（張）→ data/inst.json，保留最近 INST_DAYS 個交易日，缺的自動補。"""
+    inst = load_json("inst.json", {"d": {}, "have": {}})
+    days = list_days()[:INST_DAYS]
+    inst["d"] = {k: v for k, v in inst["d"].items() if k in days}
+    inst["have"] = {k: v for k, v in inst["have"].items() if k in days}
+    for mk, fn, label in (("t", inst_twse, "上市"), ("o", inst_tpex, "上櫃")):
+        fails = 0
+        for ymd in days:
+            if mk in inst["have"].get(ymd, ""):
+                continue
+            time.sleep(PAUSE)
+            try:
+                rows = fn(ymd)
+            except Exception as e:
+                print(f"三大法人 {label} {ymd} 失敗：{e}")
+                fails += 1
+                if fails >= 2:
+                    break
+                continue
+            if not rows:
+                print(f"三大法人 {label} {ymd} 尚未公布")
+                continue
+            # 核對三者相加等於官方合計，避免欄位改版時存進錯的數字
+            good = sum(1 for r in rows if abs(r[1] + r[2] + r[3] - r[4]) < 1)
+            if good < len(rows) * 0.95:
+                print(f"三大法人 {label} {ymd} 欄位對不上（{good}/{len(rows)}），不寫入")
+                break
+            day = inst["d"].setdefault(ymd, {})
+            for code, a, b, c, _ in rows:
+                v = [round(x / 1000) for x in (a, b, c)]
+                if CODE_RE.match(code) and any(v):
+                    day[code] = v
+            inst["have"][ymd] = inst["have"].get(ymd, "") + mk
+            print(f"三大法人 {label} {ymd}：{len(rows)} 筆")
+    save_json("inst.json", inst)
+
+
 def main():
     today = datetime.now(TW).strftime("%Y%m%d")
 
@@ -401,3 +547,8 @@ if __name__ == "__main__":
     n = os.environ.get("BACKFILL_DAYS", "").strip()
     if n.isdigit() and int(n) > 1:
         backfill(int(n))
+    for job in (update_fundamentals, update_inst):
+        try:
+            job()
+        except Exception as e:
+            print(f"{job.__name__} 失敗（不影響收盤資料）：", e)
