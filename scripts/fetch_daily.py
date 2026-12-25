@@ -6,7 +6,7 @@
   data/index.json     {"dates":[新→舊], "updated": ISO 時間}
 只保留最近 KEEP_DAYS 個交易日。
 """
-import gzip, json, os, re, sys, time, urllib.request
+import csv, gzip, io, json, os, re, subprocess, sys, tempfile, time, urllib.request
 from datetime import datetime, timezone, timedelta
 
 TWSE_STOCKS = "https://openapi.twse.com.tw/v1/exchangeReport/STOCK_DAY_ALL"
@@ -19,6 +19,8 @@ TWSE_REV = "https://openapi.twse.com.tw/v1/opendata/t187ap05_L"          # 上�
 TPEX_REV = "https://www.tpex.org.tw/openapi/v1/mopsfin_t187ap05_O"
 TWSE_INST = "https://www.twse.com.tw/rwd/zh/fund/T86"                    # 上市三大法人買賣超
 TPEX_INST = "https://www.tpex.org.tw/www/zh-tw/insti/dailyTrade"
+TDCC = "https://opendata.tdcc.com.tw/getOD.ashx?id=1-5"                  # 集保戶股權分散表（只有最新一週）
+TDCC_ARCHIVE = "https://github.com/wirelessr/tdcc-opendata-archive"      # 歷史週的公開備份（集保原始檔）
 TWSE_WEB = "https://www.twse.com.tw/rwd/zh/afterTrading/MI_INDEX"
 TWSE_WEB_OLD = "https://www.twse.com.tw/exchangeReport/MI_INDEX"
 TPEX_STOCKS = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quotes"
@@ -27,6 +29,8 @@ TPEX_WEB = "https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes"   # 上�
 KEEP_DAYS = 250  # 約一年
 INST_DAYS = 10   # 三大法人保留的交易日數
 REV_MONTHS = 6   # 月營收保留的月數
+HOLD_WEEKS = 52  # 股權分散表保留的週數
+HSUM_WEEKS = 13  # 族群大戶增減用的摘要週數
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "data")
 MOCK = os.environ.get("MOCK_DIR")  # 測試用：從本機檔案讀
@@ -35,7 +39,7 @@ TW = timezone(timedelta(hours=8))
 PAUSE = 4  # 回補時每次查詢的間隔秒數，避免被限流
 
 
-def _download(url, timeout):
+def _download(url, timeout, text=False):
     req = urllib.request.Request(url, headers={
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36",
         "Accept": "application/json",
@@ -45,10 +49,11 @@ def _download(url, timeout):
         raw = r.read()
         if r.headers.get("Content-Encoding", "").lower() == "gzip" or raw[:2] == b"\x1f\x8b":
             raw = gzip.decompress(raw)
-    return json.loads(raw.decode("utf-8-sig"))
+    raw = raw.decode("utf-8-sig")
+    return raw if text else json.loads(raw)
 
 
-def get(url, tries=4, timeout=90, wait=15):
+def get(url, tries=4, timeout=90, wait=15, text=False):
     """下載 JSON；逾時或連線失敗會等一下再重試。"""
     if MOCK:
         with open(os.path.join(MOCK, url.rsplit("/", 1)[1] + ".json"), encoding="utf-8") as f:
@@ -56,7 +61,7 @@ def get(url, tries=4, timeout=90, wait=15):
     last = None
     for i in range(tries):
         try:
-            return _download(url, timeout)
+            return _download(url, timeout, text) if text else _download(url, timeout)
         except Exception as e:
             last = e
             print(f"讀取失敗（第 {i + 1} 次）：{url} → {e}")
@@ -486,6 +491,98 @@ def update_inst():
     save_json("inst.json", inst)
 
 
+def parse_tdcc(text):
+    """集保 CSV → (日期, {代號: [15 級占比%, 15 級人數]})。人數加總對不上合計的股票不收。"""
+    date, tmp = "", {}
+    for r in csv.reader(io.StringIO(text)):
+        if len(r) < 6 or not CODE_RE.match(r[1].strip()):
+            continue
+        try:
+            lv, people, pct = int(r[2]), int(r[3]), float(r[5])
+        except ValueError:
+            continue
+        date = r[0].strip()
+        tmp.setdefault(r[1].strip(), {})[lv] = (people, pct)
+    out = {}
+    for code, L in tmp.items():
+        if all(i in L for i in range(1, 16)) and 17 in L and sum(L[i][0] for i in range(1, 16)) == L[17][0]:
+            out[code] = [L[i][1] for i in range(1, 16)] + [L[i][0] for i in range(1, 16)]
+    if not re.match(r"^20\d{6}$", date) or len(out) < 1000:
+        raise ValueError(f"集保資料不完整（日期 {date or '無'}，{len(out)} 檔）")
+    return date, out
+
+
+def tdcc_archive(skip):
+    """從公開備份取回過去各週的原始檔（只讀 CSV，不執行裡面的任何程式）。"""
+    weeks = {}
+    oldest = (datetime.now(TW) - timedelta(days=7 * HOLD_WEEKS)).strftime("%Y%m%d")
+    with tempfile.TemporaryDirectory() as tmp:
+        subprocess.run(["git", "clone", "-q", "--depth", "1", TDCC_ARCHIVE, tmp + "/a"], check=True, timeout=600)
+        for root, _, files in os.walk(tmp + "/a/snapshots"):
+            for fn in sorted(files):
+                m = re.match(r"^(\d{4})-(\d{2})-(\d{2})\.csv$", fn)
+                if not m or "".join(m.groups()) in skip or "".join(m.groups()) < oldest:
+                    continue
+                try:
+                    with open(os.path.join(root, fn), encoding="utf-8-sig") as f:
+                        d, out = parse_tdcc(f.read())
+                    weeks[d] = out
+                except Exception as e:
+                    print(f"備份檔 {fn} 略過：{e}")
+    return weeks
+
+
+def update_holders():
+    """每週股權分散表 → data/h/<代號前三碼>.json（個股頁用）與 data/hsum.json（族群大戶增減用）。"""
+    idx = load_json("holders.json", {"dates": [], "imported": False})
+    today = datetime.now(TW)
+    gap = (today - datetime.strptime(idx["dates"][0], "%Y%m%d").replace(tzinfo=TW)).days if idx["dates"] else 999
+    if idx["imported"] and gap < 6:
+        return
+    new = {}
+    try:
+        d, out = parse_tdcc(get(TDCC, tries=4, wait=5, text=True))
+        if d not in idx["dates"]:
+            new[d] = out
+    except Exception as e:
+        print("集保最新一週讀取失敗：", e)
+    if not idx["imported"] or gap > 13:  # 第一次匯入歷史，或中間漏了一週以上
+        try:
+            new.update(tdcc_archive(set(idx["dates"]) | set(new)))
+            idx["imported"] = True
+        except Exception as e:
+            print("集保歷史備份讀取失敗，下次再試：", e)
+    if not new:
+        return
+    dates = sorted(set(idx["dates"]) | set(new), reverse=True)[:HOLD_WEEKS]
+    hdir = os.path.join(DATA, "h")
+    os.makedirs(hdir, exist_ok=True)
+    shards = {fn[:3]: load_json(f"h/{fn}", {}) for fn in os.listdir(hdir) if re.match(r"^\d{3}\.json$", fn)}
+    # 只留上市櫃股票（集保檔案也含興櫃、未上市），看最近幾天有收盤價的代號
+    listed = set()
+    for d in list_days()[:10]:
+        listed |= set(load_json(f"{d}.json", {}).get("s", {}))
+    for d, out in new.items():
+        for code, v in out.items():
+            if code not in listed:
+                continue
+            shards.setdefault(code[:3], {}).setdefault(code, {})[d] = v
+    summary = {}
+    for k, shard in shards.items():
+        for code in list(shard):
+            shard[code] = {d: shard[code][d] for d in dates if d in shard[code]}
+            if not shard[code]:
+                del shard[code]
+                continue
+            # 400 張以上＝第 12～15 級
+            summary[code] = [round(sum(shard[code][d][11:15]), 2) if d in shard[code] else None for d in dates[:HSUM_WEEKS]]
+        save_json(f"h/{k}.json", shard)
+    save_json("hsum.json", {"dates": dates[:HSUM_WEEKS], "m": summary})
+    idx["dates"] = dates
+    save_json("holders.json", idx)
+    print(f"股權分散表：新增 {len(new)} 週，目前共 {len(dates)} 週（{dates[-1]}～{dates[0]}），{len(summary)} 檔")
+
+
 def main():
     today = datetime.now(TW).strftime("%Y%m%d")
 
@@ -547,7 +644,7 @@ if __name__ == "__main__":
     n = os.environ.get("BACKFILL_DAYS", "").strip()
     if n.isdigit() and int(n) > 1:
         backfill(int(n))
-    for job in (update_fundamentals, update_inst):
+    for job in (update_fundamentals, update_inst, update_holders):
         try:
             job()
         except Exception as e:

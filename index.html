@@ -95,6 +95,10 @@ a.li{color:inherit}
 .legend .k0{border-color:#2f5f9e} .legend .k1{border-color:#d68a2e} .legend .k2{border-color:#8a5fb0}
 .trend .tl.k0{stroke:#2f5f9e} .trend .tl.m1{stroke:#d68a2e;stroke-width:1.5} .trend .tl.m2{stroke:#8a5fb0;stroke-width:1.5} .trend .td.k0{fill:#2f5f9e} .trend .vb{fill:#b9c2ce}
 .tb{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums} .tb th{font-weight:400;font-size:11px;color:var(--sub)} .tb th,.tb td{text-align:right;padding:6px 0;border-bottom:1px solid #f0ece4;white-space:nowrap} .tb th:first-child,.tb td:first-child{text-align:left;max-width:110px;overflow:hidden;text-overflow:ellipsis} .tb tr:last-child td{border-bottom:0} .tb .tot td{font-weight:600}
+.hpick{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--sub);margin-bottom:6px;white-space:nowrap} .hpick .seg{flex:1;margin:0} .hpick .seg button{padding:5px 0;font-size:12px}
+.trend .pt{font-size:11px;fill:#374151;font-weight:600}
+.trend .tl.h0{stroke:#2f5f9e} .trend .tl.h1{stroke:#d68a2e} .trend .tl.h2{stroke:#6b7280} .trend .td.h0{fill:#2f5f9e} .trend .td.h1{fill:#d68a2e} .trend .td.h2{fill:#6b7280}
+.bigl{margin-top:10px} .bigl small,.bigline{font-size:12px;color:var(--sub)} .bigline{margin:10px 0 0;padding-top:8px;border-top:1px solid #f0ece4}
 .stats{display:grid;grid-template-columns:repeat(5,auto);justify-content:space-between;margin-top:8px;font-size:13px;font-weight:600}
 .stats small{display:block;font-size:11px;font-weight:400;color:var(--sub)}
 .sum{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:4px 0 12px}
@@ -343,6 +347,7 @@ const S = {
   layer: LS.get('layer','theme'), cat:'全部', showAll:false, query:'',
   sort: LS.get('sort','avg'),
   follow: LS.get('follow', []), range: LS.get('range', 20), tmode: LS.get('tmode','rank'),
+  hb: LS.get('hb',400), hs: LS.get('hs',40), hm: LS.get('hm','pct'),
   dates: cachedDay ? [cachedDay.date] : [],
   updated: '',
   loading:false, err:'', lastFetch:0, ver:0,
@@ -677,8 +682,9 @@ function trendStats(ser){
   return `<div class="stats"><div><small>比前日</small>${rankChg(ser,1)}</div><div><small>比 5 日前</small>${rankChg(ser,5)}</div>
     <div><small>前十天數</small>${top}/${ser.length}</div><div><small>最佳名次</small>#${best}</div><div><small>累計</small><span class="${cls(z.cum)}">${fmtPct(z.cum)}</span></div></div>`;
 }
+function bigLine(g){ const b=groupBig(g); return b?`<p class="bigline">大戶本週 ${ppSpan(b.w1)}　近 4 週 ${ppSpan(b.w4)} 百分點　<span class="up">${b.up}</span> 檔加碼／<span class="down">${b.dn}</span> 檔減碼</p>`:''; }
 function renderFollow(){
-  ensureHist(S.range);
+  ensureHist(S.range); ensureHsum();
   let body = S.err? `<div class="err">${esc(S.err)}</div>`:'';
   const opt=g=>S.follow.includes(g.id)?'':`<option value="${esc(g.id)}">${esc(g.name)}</option>`;
   const cats=[...CATS,...(S.groups.some(g=>!CATS.includes(g.cat))?['自訂']:[])];
@@ -693,7 +699,7 @@ function renderFollow(){
     body += list.map(({g,id,ser})=>{
       const z=ser[ser.length-1];
       return `<section class="fcard"><div class="row between"><a class="fname" href="#/g/${encodeURIComponent(id)}">${esc(g.name)}${g.ind?' <span class="chip ind">產業</span>':''} ›</a>${starBtn(id)}</div>
-        ${z?`<div class="fnow"><b>#${z.rank}</b><small>／${z.of}</small><span class="${cls(z.avg)}">當日 ${fmtPct(z.avg)}</span></div>${trendSvg(ser,120)}${trendStats(ser)}`:'<div class="empty">沒有資料</div>'}</section>`;
+        ${z?`<div class="fnow"><b>#${z.rank}</b><small>／${z.of}</small><span class="${cls(z.avg)}">當日 ${fmtPct(z.avg)}</span></div>${trendSvg(ser,120)}${trendStats(ser)}${bigLine(g)}`:'<div class="empty">沒有資料</div>'}</section>`;
     }).join('');
     body += `<p class="note">名次依「當日平均漲幅」排，題材和產業分開排名。名次圖的淺線是每日名次，深線是 5 日平均。手指按住走勢圖滑動，可看每天的數字。累計漲幅從所選區間的第一天算起。</p>`;
   }
@@ -717,9 +723,86 @@ function renderGroup(id){
   }
   const ser=series(id,S.range);
   if(ser.length) body += trendCtl()+`<section class="fcard">${trendSvg(ser,140)}${trendStats(ser)}</section>`;
-  body += `<div class="list">${codes.map(c=>stockRow(c)).join('')}</div>`;
+  ensureHsum(); body += groupBigHtml(g);
+  body += `<div class="sec">成分股</div><div class="list">${codes.map(c=>stockRow(c)).join('')}</div>`;
   body += `<p class="note" style="margin-top:12px">名次圖的淺線是每日名次，深線是 5 日平均。${g.ind?'官方產業分類，自動涵蓋所有上市櫃股票，不需編輯。':'成分股可在「設定 → 編輯族群」調整。'}</p>`;
   $app.innerHTML = header(esc(g.name), back) + `<main>${body}</main>`;
+}
+
+/* ========= 大戶籌碼（集保股權分散表，每週一次）=========
+   第 1～15 級的上限張數；大戶＞N 張＝上限大於 N 的各級，散戶＜N 張＝上限不超過 N 的各級 */
+const LV=[1,5,10,15,20,30,40,50,100,200,400,600,800,1000,Infinity];
+const BIGS=[100,200,400,600,800,1000], SMALLS=[10,20,30,40,50,100];
+const HOLD={}; let HSUM=null, hsumFor='';
+async function ensureHold(code){
+  const k=code.slice(0,3); if(HOLD[k]!==undefined) return;
+  HOLD[k]=null;
+  try{ HOLD[k]=await loadJSON('data/h/'+k+'.json'); }catch(e){ HOLD[k]={}; }
+  // 補讀各週結算日的收盤價，給股價小圖用
+  const need=Object.keys(HOLD[k][code]||{}).filter(d=>S.dates.includes(d)&&!DAYS[d]);
+  for(let i=0;i<need.length;i+=6) await Promise.all(need.slice(i,i+6).map(async d=>{ try{ const r=await fetch('data/'+d+'.json',{cache:'force-cache'}); if(r.ok) DAYS[d]=await r.json(); }catch(e){} }));
+  if(route()==='/s/'+code) render();
+}
+async function ensureHsum(){
+  if(!latest() || hsumFor===latest()+S.updated) return; hsumFor=latest()+S.updated;
+  try{ HSUM=await loadJSON('data/hsum.json'); }catch(e){ return; }
+  const r=route(); if(r==='/follow'||r.startsWith('/g/')) render();
+}
+function setH(k,v){ S[k]=v; LS.set(k,v); render(true); }
+const ppSpan=(v,n=2)=>v==null?'<span class="flat">—</span>':`<span class="${cls(+v.toFixed(n))}">${v>0?'+':''}${v.toFixed(n)}</span>`;
+function holdSeries(code){
+  const w=(HOLD[code.slice(0,3)]||{})[code]; if(!w) return [];
+  const pct=S.hm==='pct', off=pct?0:15;
+  const sum=(v,f)=>LV.reduce((a,l,i)=>a+(f(l)?v[off+i]:0),0);
+  return Object.keys(w).sort().map(d=>({d, big:sum(w[d],l=>l>S.hb), small:sum(w[d],l=>l<=S.hs), p:(q(code,d)||{}).p}));
+}
+function holdSvg(ser){
+  const W=340,L=48,R=10,PH=62,GAP=26,X=i=>L+(W-L-R)*i/(ser.length-1), pct=S.hm==='pct';
+  const fv=v=>pct?v.toFixed(1)+'%':v.toLocaleString();
+  const panels=[['big',`大戶（>${S.hb} 張）`,fv],['small',`散戶（<${S.hs} 張）`,fv]];
+  if(ser.filter(p=>p.p!=null).length>1) panels.push(['p','股價（週收盤）',fmtPx]);
+  let g='', first=null;
+  panels.forEach(([k,name,f],n)=>{
+    const top=16+n*(PH+GAP), v=ser.map(p=>p[k]), ok=v.filter(x=>x!=null); let lo=Math.min(...ok), hi=Math.max(...ok);
+    const Y=x=>hi===lo?top+PH/2:top+PH*(hi-x)/(hi-lo);
+    const pts=v.map((x,i)=>x==null?null:[X(i),Y(x)]), use=pts.filter(Boolean), z=use[use.length-1]; if(!n) first=pts;
+    g+=`<text x="${L}" y="${top-6}" class="pt">${name}</text>${(hi===lo?[hi]:[hi,lo]).map(t=>`<line x1="${L}" x2="${W-R}" y1="${Y(t)}" y2="${Y(t)}" class="grid-l"/><text x="${L-5}" y="${Y(t)+3.5}" text-anchor="end">${f(t)}</text>`).join('')}
+      <polyline points="${use.map(p=>p.map(x=>x.toFixed(1)).join(',')).join(' ')}" class="tl h${n}"/><circle cx="${z[0]}" cy="${z[1]}" r="3.5" class="td h${n}"/>`;
+  });
+  const h=16+panels.length*(PH+GAP)-GAP+18, key='t'+(++trendN);
+  TREND[key]={ser,pts:first,W,fmt:p=>`${md(p.d)}　大戶 ${fv(p.big)}　散戶 ${fv(p.small)}${p.p!=null?`　股價 ${fmtPx(p.p)}`:''}`};
+  return `<div class="trend" id="${key}"><svg viewBox="0 0 ${W} ${h}" role="img" aria-label="大戶與散戶持股每週走勢">${g}
+    <text x="${L}" y="${h-3}">${ser[0].d.slice(0,4)}/${md(ser[0].d)}</text><text x="${W-R}" y="${h-3}" text-anchor="end">${md(ser[ser.length-1].d)}</text>
+    <g class="cur" style="display:none"><line y1="16" y2="${h-18}" class="cl"/><circle r="4.5" class="td h0"/></g></svg><div class="tip"></div></div>`;
+}
+function holdHtml(code){
+  ensureHold(code);
+  const ser=holdSeries(code); if(!ser.length) return '';
+  const pct=S.hm==='pct', on=(a,b)=>a===b?'on':'', pick=(k,list,lab)=>`<div class="hpick"><span>${lab}</span><div class="seg">${list.map(n=>`<button class="${on(S[k],n)}" onclick="setH('${k}',${n})">${n}</button>`).join('')}</div><span>張</span></div>`;
+  const f=v=>pct?v.toFixed(2)+'%':v.toLocaleString(), dif=(i,k)=>i>0?ser[i][k]-ser[i-1][k]:null, D=v=>pct?ppSpan(v):v==null?'—':lots(v);
+  return `<div class="sec">大戶籌碼（每週）</div><section class="fcard">${pick('hb',BIGS,'大戶 >')}${pick('hs',SMALLS,'散戶 <')}
+    <div class="seg" style="margin:8px 0 10px"><button class="${on(S.hm,'pct')}" onclick="setH('hm','pct')">持股比例</button><button class="${on(S.hm,'num')}" onclick="setH('hm','num')">持股人數</button></div>
+    ${ser.length>1?holdSvg(ser):''}
+    <table class="tb" style="margin-top:8px"><tr><th>日期</th><th>大戶</th><th>增減</th><th>散戶</th><th>增減</th></tr>${ser.map((p,i)=>`<tr><td>${md(p.d)}</td><td>${f(p.big)}</td><td>${D(dif(i,'big'))}</td><td>${f(p.small)}</td><td>${D(dif(i,'small'))}</td></tr>`).reverse().slice(0,6).join('')}</table>
+    <p class="note" style="margin:8px 0 0;padding:0">${pct?'增減的單位是百分點。':''}資料是每週最後一個營業日的集保庫存，大戶包含外資託管與公司內部人，看變化比看絕對值有意義。</p></section>`;
+}
+/* 族群大戶增減：成分股「>400 張持股比例」的變化，每檔權重相同 */
+function groupBig(g){
+  if(!HSUM||HSUM.dates.length<2) return null;
+  const chg=n=>g.stocks.map(c=>{ const v=HSUM.m[c]; return v&&v[0]!=null&&v[n]!=null?{c,x:v[0]-v[n]}:null; }).filter(Boolean);
+  const avg=a=>a.length?a.reduce((s,r)=>s+r.x,0)/a.length:null, w=chg(1);
+  if(!w.length) return null;
+  return {d:HSUM.dates[0], w1:avg(w), w4:HSUM.dates.length>4?avg(chg(4)):null, w12:HSUM.dates.length>12?avg(chg(12)):null,
+    up:w.filter(r=>r.x>0.005).length, dn:w.filter(r=>r.x<-0.005).length, list:w.sort((a,b)=>b.x-a.x)};
+}
+function groupBigHtml(g){
+  const b=groupBig(g); if(!b) return '';
+  const row=r=>`<a class="chip" href="#/s/${r.c}">${esc(nameOf(r.c))} ${ppSpan(r.x)}</a>`;
+  const ups=b.list.filter(r=>r.x>0.005).slice(0,4), dns=b.list.filter(r=>r.x<-0.005).slice(-4).reverse();
+  return `<div class="sec">大戶增減（持股 >400 張，截至 ${md(b.d)}）</div><section class="fcard"><div class="stats" style="margin-top:0">
+    <div><small>本週平均</small>${ppSpan(b.w1)}</div><div><small>近 4 週</small>${ppSpan(b.w4)}</div><div><small>近 12 週</small>${ppSpan(b.w12)}</div><div><small>加碼／減碼</small><span class="up">${b.up}</span>／<span class="down">${b.dn}</span> 檔</div></div>
+    ${ups.length?`<div class="bigl"><small>本週加碼多</small><div class="chips">${ups.map(row).join('')}</div></div>`:''}${dns.length?`<div class="bigl"><small>本週減碼多</small><div class="chips">${dns.map(row).join('')}</div></div>`:''}
+    <p class="note" style="margin:8px 0 0;padding:0">單位是百分點，為成分股大戶持股比例變化的平均，每檔權重相同。</p></section>`;
 }
 
 /* ========= 個股頁 ========= */
@@ -812,7 +895,7 @@ function renderStock(code){
   b+=`<div class="sec">期間漲跌</div><div class="fcard"><table class="tb"><tr><th></th>${per.map(n=>`<th>近 ${n} 日</th>`).join('')}</tr>
     <tr><td>${esc(nameOf(code))}</td>${per.map(n=>`<td>${pctSpan(ret(n))}</td>`).join('')}</tr><tr><td>加權指數</td>${per.map(n=>`<td>${pctSpan(txr(n))}</td>`).join('')}</tr>
     ${cmp?`<tr><td>${esc(cmp.name)}</td>${per.map(n=>`<td>${pctSpan(gr(n))}</td>`).join('')}</tr>`:''}</table></div>`;
-  b+=instHtml(code,mk)+fundHtml(code);
+  b+=instHtml(code,mk)+holdHtml(code)+fundHtml(code);
   if(gs.length) b+=`<div class="sec">所屬族群（今日在族群內的漲幅名次）</div><div class="list">${gs.map(g=>{
     const cs=g.stocks.filter(c=>q(c)).sort((a,c)=>q(c).pct-q(a).pct), i=cs.indexOf(code), r=calcGroups(null,layerOf(g.id)).rows.find(y=>y.g.id===g.id);
     return `<a class="li" href="#/g/${encodeURIComponent(g.id)}"><div class="nm"><div>${esc(g.name)}${g.ind?' <span class="chip ind">產業</span>':''}</div></div><div class="px" style="width:auto;font-size:13px;color:var(--sub)">${i<0?'—':`第 ${i+1}／${cs.length}`}</div><div class="pc">${r?pctSpan(r.avg):''}</div></a>`; }).join('')}</div>`;
@@ -865,6 +948,7 @@ function renderSettings(){
     <button class="btn ghost" onclick="resetG()">還原為預設族群</button>
     <div class="sec">說明</div>
     <p class="note">• 資料來源：證交所與櫃買中心的每日收盤資料，交易日約 16:00 與 18:00 自動更新；興櫃與 ETF 不在範圍內。<br>
+    • 大戶籌碼：集保結算所「集保戶股權分散表」（政府資料開放授權），每週更新；過去各週取自 GitHub 上 wirelessr/tdcc-opendata-archive 的備份。<br>
     • 「題材」是整理出來的分類，可以編輯；「產業」是官方分類，涵蓋所有上市櫃股票。⚠︎ 代表該代號查無收盤資料。<br>
     • 首頁排名只看最新一個交易日的漲幅。名次變化、「連 N 日前十」與關注走勢用 GitHub 上保存的歷史資料計算，依目前的族群設定重算。<br>
     • 漲停判斷以昨收 ×1.1 依升降單位推算，新股或特殊交易股票可能有誤差。<br>
