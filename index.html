@@ -99,6 +99,7 @@ a.li{color:inherit}
 .trend .pt{font-size:11px;fill:#374151;font-weight:600}
 .trend .tl.h0{stroke:#2f5f9e} .trend .tl.h1{stroke:#d68a2e} .trend .tl.h2{stroke:#6b7280} .trend .td.h0{fill:#2f5f9e} .trend .td.h1{fill:#d68a2e} .trend .td.h2{fill:#6b7280}
 .bigl{margin-top:10px} .bigl small,.bigline{font-size:12px;color:var(--sub)} .bigline{margin:10px 0 0;padding-top:8px;border-top:1px solid #f0ece4}
+.ctags{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px;padding-right:26px;min-height:18px} .ctag{font-size:11px;font-weight:600;padding:1px 6px;border-radius:6px;background:#f1ede4;color:#4b5563;white-space:nowrap} .ctag.r{background:#fbe9e7;color:var(--up)} .ctag.n{background:#e8eef6;color:var(--navy)} .ctag.w{background:#fff0d9;color:#8a5a12}
 .stats{display:grid;grid-template-columns:repeat(5,auto);justify-content:space-between;margin-top:8px;font-size:13px;font-weight:600}
 .stats small{display:block;font-size:11px;font-weight:400;color:var(--sub)}
 .sum{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:4px 0 12px}
@@ -348,6 +349,7 @@ const S = {
   sort: LS.get('sort','avg'),
   follow: LS.get('follow', []), range: LS.get('range', 20), tmode: LS.get('tmode','rank'),
   hb: LS.get('hb',400), hs: LS.get('hs',40), hm: LS.get('hm','pct'),
+  cn: LS.get('cn',5), cw: LS.get('cw','all'),
   dates: cachedDay ? [cachedDay.date] : [],
   updated: '',
   loading:false, err:'', lastFetch:0, ver:0,
@@ -545,8 +547,9 @@ function homeBody(){
   const kw=S.query.trim();
   if(kw) return searchBody(kw);
   let body='';
-  const calc=calcGroups();
-  let list=(S.sort==='heat'? calc.heat : calc.avg).map((r,i)=>[r,i]); // 保留總排名
+  const chip=S.sort==='chip'; let cc=null, list;
+  if(chip){ ensureInst(); ensureHsum(); cc=calcChip(S.layer,0); body+=chipCtl(); if(!cc) return body+chipWait(); list=cc.rows.map((r,i)=>[r,i]); }
+  else { const calc=calcGroups(); list=(S.sort==='heat'? calc.heat : calc.avg).map((r,i)=>[r,i]); } // 保留總排名
   if(S.layer==='theme'){
     const cats=['全部',...CATS]; if(S.groups.some(g=>!CATS.includes(g.cat))) cats.push('自訂');
     body+=`<div class="cats">${cats.map(c=>`<button class="chip ${S.cat===c?'on':''}" onclick="setCat('${c}')">${c}</button>`).join('')}</div>`;
@@ -554,8 +557,9 @@ function homeBody(){
   }
   if(!list.length) return body+`<div class="empty">${S.loading?'讀取收盤資料中…':latest()?'這個分類沒有族群':'還沒有資料，點右上角 ↻ 重新讀取'}</div>`;
   const shown = S.showAll? list : list.slice(0,PAGE);
-  body += '<div class="grid">' + shown.map(([r,i])=>cardHtml(r,i)).join('') + '</div>';
+  body += '<div class="grid">' + shown.map(([r,i])=>chip?chipCard(r):cardHtml(r,i)).join('') + '</div>';
   if(list.length>shown.length) body+=`<button class="btn ghost more" onclick="S.showAll=true;render(true)">顯示全部 ${list.length} 個族群</button>`;
+  if(chip) return body+`<p class="note" style="margin-top:14px">法人資料截至 ${md(cc.ds[0])}，計算 ${whoName()} 近 ${S.cn} 日買賣超，不含自營商。右上大數字為籌碼分數：${S.cn>1?'買超強度 50＋買超廣度 30＋連續性 20':'買超強度 60＋買超廣度 40'}，各項依在所有族群中的排名換算。<br>「籌碼強」是分數前 30%；「也在漲」是同期漲幅前 30%，「漲幅落後」是後 50%；「大戶」是集保每週資料，只供對照，不計分。權重尚未經過驗證，僅供參考。</p>`;
   body += `<p class="note" style="margin-top:14px">右上大數字為熱度分數（平均漲幅 40＋上漲比例 20＋漲停比例 20＋成交額排名 20）。▲▼ 為與前一個交易日相比的名次變化。</p>`;
   return body;
 }
@@ -585,7 +589,7 @@ function renderHome(){
   const on=(a,b)=>a===b?'on':'';
   const seg = `<div class="row" style="gap:8px">
     <div class="seg" style="flex:1"><button class="${on(S.layer,'theme')}" onclick="setLayer('theme')">題材</button><button class="${on(S.layer,'ind')}" onclick="setLayer('ind')">產業</button></div>
-    <div class="seg" style="flex:1.4"><button class="${on(S.sort,'avg')}" onclick="setSort('avg')">平均漲幅</button><button class="${on(S.sort,'heat')}" onclick="setSort('heat')">熱度分數</button></div></div>`;
+    <div class="seg" style="flex:1.4"><button class="${on(S.sort,'avg')}" onclick="setSort('avg')">漲幅</button><button class="${on(S.sort,'heat')}" onclick="setSort('heat')">熱度</button><button class="${on(S.sort,'chip')}" onclick="setSort('chip')">籌碼</button></div></div>`;
   $app.innerHTML = header('主流族群', seg) + `<main>${S.err?`<div class="err">${esc(S.err)}</div>`:''}
     <div class="field"><input type="search" id="hq" placeholder="搜尋股票或族群，如 台積電、2330、散熱" value="${esc(S.query)}" oninput="onQuery(this.value)"></div>
     <div id="homebody">${homeBody()}</div></main>`;
@@ -684,7 +688,7 @@ function trendStats(ser){
 }
 function bigLine(g){ const b=groupBig(g); return b?`<p class="bigline">大戶本週 ${ppSpan(b.w1)}　近 4 週 ${ppSpan(b.w4)} 百分點　<span class="up">${b.up}</span> 檔加碼／<span class="down">${b.dn}</span> 檔減碼</p>`:''; }
 function renderFollow(){
-  ensureHist(S.range); ensureHsum();
+  ensureHist(S.range); ensureHsum(); ensureInst();
   let body = S.err? `<div class="err">${esc(S.err)}</div>`:'';
   const opt=g=>S.follow.includes(g.id)?'':`<option value="${esc(g.id)}">${esc(g.name)}</option>`;
   const cats=[...CATS,...(S.groups.some(g=>!CATS.includes(g.cat))?['自訂']:[])];
@@ -699,7 +703,7 @@ function renderFollow(){
     body += list.map(({g,id,ser})=>{
       const z=ser[ser.length-1];
       return `<section class="fcard"><div class="row between"><a class="fname" href="#/g/${encodeURIComponent(id)}">${esc(g.name)}${g.ind?' <span class="chip ind">產業</span>':''} ›</a>${starBtn(id)}</div>
-        ${z?`<div class="fnow"><b>#${z.rank}</b><small>／${z.of}</small><span class="${cls(z.avg)}">當日 ${fmtPct(z.avg)}</span></div>${trendSvg(ser,120)}${trendStats(ser)}${bigLine(g)}`:'<div class="empty">沒有資料</div>'}</section>`;
+        ${z?`<div class="fnow"><b>#${z.rank}</b><small>／${z.of}</small><span class="${cls(z.avg)}">當日 ${fmtPct(z.avg)}</span></div>${trendSvg(ser,120)}${trendStats(ser)}${chipLine(g)}${bigLine(g)}`:'<div class="empty">沒有資料</div>'}</section>`;
     }).join('');
     body += `<p class="note">名次依「當日平均漲幅」排，題材和產業分開排名。名次圖的淺線是每日名次，深線是 5 日平均。手指按住走勢圖滑動，可看每天的數字。累計漲幅從所選區間的第一天算起。</p>`;
   }
@@ -723,7 +727,7 @@ function renderGroup(id){
   }
   const ser=series(id,S.range);
   if(ser.length) body += trendCtl()+`<section class="fcard">${trendSvg(ser,140)}${trendStats(ser)}</section>`;
-  ensureHsum(); body += groupBigHtml(g);
+  ensureHsum(); ensureInst(); body += chipGroupHtml(g)+groupBigHtml(g);
   body += `<div class="sec">成分股</div><div class="list">${codes.map(c=>stockRow(c)).join('')}</div>`;
   body += `<p class="note" style="margin-top:12px">名次圖的淺線是每日名次，深線是 5 日平均。${g.ind?'官方產業分類，自動涵蓋所有上市櫃股票，不需編輯。':'成分股可在「設定 → 編輯族群」調整。'}</p>`;
   $app.innerHTML = header(esc(g.name), back) + `<main>${body}</main>`;
@@ -746,7 +750,7 @@ async function ensureHold(code){
 async function ensureHsum(){
   if(!latest() || hsumFor===latest()+S.updated) return; hsumFor=latest()+S.updated;
   try{ HSUM=await loadJSON('data/hsum.json'); }catch(e){ return; }
-  const r=route(); if(r==='/follow'||r.startsWith('/g/')) render();
+  const r=route(); if(r==='/'||r==='/follow'||r.startsWith('/g/')) render();
 }
 function setH(k,v){ S[k]=v; LS.set(k,v); render(true); }
 const ppSpan=(v,n=2)=>v==null?'<span class="flat">—</span>':`<span class="${cls(+v.toFixed(n))}">${v>0?'+':''}${v.toFixed(n)}</span>`;
@@ -805,6 +809,81 @@ function groupBigHtml(g){
     <p class="note" style="margin:8px 0 0;padding:0">單位是百分點，為成分股大戶持股比例變化的平均，每檔權重相同。</p></section>`;
 }
 
+/* ========= 法人籌碼排名 =========
+   只算外資＋投信（不含自營商）。分數＝買超強度 50＋買超廣度 30＋連續性 20，各項用「在所有族群裡的百分位」換算；
+   期間只有 1 日時沒有連續性，改為強度 60＋廣度 40 */
+const instDates=()=>INST? S.dates.filter(d=>(INST.have[d]||'').length>1&&INST.d[d]&&DAYS[d]) : [];
+function calcChip(layer, back){
+  const all=instDates(), n=S.cn, ds=all.slice(back,back+n); if(ds.length<n) return null;
+  const key=['chip',ds[0],S.ver,layer,n,S.cw].join('|'); if(memo[key]) return memo[key];
+  const net=v=>S.cw==='f'?v[0]:S.cw==='t'?v[1]:v[0]+v[1], cache={};
+  const stock=c=>{ if(c in cache) return cache[c];
+    let amt=0,sum=0,ok=0,cum=1; const by=[];
+    for(const d of ds){ const s=DAYS[d].s[c]; if(!s){ by.push(0); continue; }
+      const v=INST.d[d][c], x=v?net(v)*1000*s[1]:0; ok++; amt+=s[3]*1e6; sum+=x; by.push(x); cum*=1+s[2]/100; }
+    return cache[c]= ok?{c,amt,sum,by,ret:(cum-1)*100}:null; };
+  const rows=[];
+  for(const g of (layer==='ind'?industryGroups():S.groups)){
+    const st=g.stocks.map(stock).filter(Boolean), amt=st.reduce((a,x)=>a+x.amt,0); if(!st.length||!amt) continue;
+    const sum=st.reduce((a,x)=>a+x.sum,0), days=ds.filter((d,i)=>st.reduce((a,x)=>a+x.by[i],0)>0).length;
+    let cum=1; for(const d of ds){ const a=st.map(x=>DAYS[d].s[x.c]).filter(Boolean); if(a.length) cum*=1+a.reduce((t,x)=>t+x[2],0)/a.length/100; }
+    const sorted=st.slice().sort((a,b)=>b.sum-a.sum);
+    rows.push({g,n:st.length,sum,str:sum/amt*100,buy:st.filter(x=>x.sum>0).length,days,ret:(cum-1)*100,st:sorted});
+  }
+  const pr=f=>{ const v=rows.map(f), m=v.length-1; return x=>m?(v.filter(y=>y<x).length+(v.filter(y=>y===x).length-1)/2)/m:1; };
+  const ps=pr(r=>r.str), pb=pr(r=>r.buy/r.n), pd=pr(r=>r.days), pp=pr(r=>r.ret);
+  for(const r of rows){
+    r.a=ps(r.str); r.b=pb(r.buy/r.n); r.c=pd(r.days);
+    r.raw= n>1? r.a*50+r.b*30+r.c*20 : r.a*60+r.b*40; r.score=Math.round(r.raw);
+    r.pp=pp(r.ret);
+  }
+  rows.sort((x,y)=>y.raw-x.raw||y.str-x.str);
+  rows.forEach((r,i)=>{ const top=i<rows.length*.3, bot=i>=rows.length*.7;
+    r.rank=i+1; r.of=rows.length;
+    r.tag= top&&r.str>0&&r.pp>=.7?['籌碼強・也在漲','r'] : top&&r.str>0&&r.pp<.5?['籌碼強・漲幅落後','n'] : bot&&r.str<0&&r.pp>=.7?['在漲・但法人賣','w'] : null; });
+  return memo[key]={rows,ds};
+}
+function chipDelta(id){ const l=layerOf(id), a=calcChip(l,0), b=calcChip(l,1); if(!a||!b) return null;
+  const x=a.rows.find(r=>r.g.id===id), y=b.rows.find(r=>r.g.id===id); return x&&y?y.rank-x.rank:null; }
+const yiS=v=>`<span class="${cls(v)}">${v>0?'+':''}${(v/1e8).toFixed(Math.abs(v)>=1e10?0:1)} 億</span>`;
+const badgeOf=d=>d>0?`<span class="badge r">▲${d}</span>`:d<0?`<span class="badge g">▼${-d}</span>`:'';
+function bigTag(r){ const b=groupBig(r.g); if(!b||Math.abs(b.w1)<.05) return ''; return Math.sign(b.w1)===Math.sign(r.str)?`<span class="ctag">大戶同步${b.w1>0?'加碼':'減碼'}</span>`:'<span class="ctag">大戶反向</span>'; }
+function setC(k,v){ S[k]=v; LS.set(k,v); render(true); }
+function chipCtl(){ const on=(a,b)=>a===b?'on':'';
+  return `<div class="row" style="gap:8px;margin-bottom:10px"><div class="seg" style="flex:1;margin:0">${[1,5,10].map(n=>`<button class="${on(S.cn,n)}" onclick="setC('cn',${n})">${n}日</button>`).join('')}</div>
+    <div class="seg" style="flex:1.3;margin:0">${[['all','合計'],['f','外資'],['t','投信']].map(([k,l])=>`<button class="${on(S.cw,k)}" onclick="setC('cw','${k}')">${l}</button>`).join('')}</div></div>`; }
+const whoName=()=>({all:'外資＋投信',f:'外資',t:'投信'})[S.cw];
+function chipCard(r){
+  const tone=r.str<0?'cold':r.score>=70?'hot':'mid', z=r.st[0];
+  return `<a class="card ${tone}" href="#/g/${encodeURIComponent(r.g.id)}">
+    <div><span class="rank">#${r.rank}</span>${badgeOf(chipDelta(r.g.id))}</div><div class="score">${r.score}</div>
+    <div class="gname">${esc(r.g.name)}</div>
+    <div class="avg ${cls(r.str)}">買超占比 ${fmtPct(r.str)}</div>
+    <div class="meta">金額 ${yiS(r.sum)}</div>
+    <div class="meta">買超 ${r.buy}/${r.n} 檔${S.cn>1?` · ${r.days}/${S.cn} 天`:''}</div>
+    <div class="meta">同期漲幅 <span class="${cls(r.ret)}">${fmtPct(r.ret)}</span></div>
+    <div class="meta">${z.sum>0?`買最多 ${esc(nameOf(z.c))}`:'沒有個股買超'}</div>
+    <div class="ctags">${r.tag?`<span class="ctag ${r.tag[1]}">${r.tag[0]}</span>`:''}${bigTag(r)}</div>${starBtn(r.g.id)}</a>`;
+}
+function chipWait(){ const k=instDates().length; return `<div class="empty">${INST?`法人資料目前有 ${k} 個交易日，還不夠算 ${S.cn} 日排名`:'法人資料讀取中，或尚未抓取'}</div>`; }
+function chipGroupHtml(g){
+  const c=calcChip(layerOf(g.id),0), r=c&&c.rows.find(x=>x.g.id===g.id);
+  let b=`<div class="sec">法人籌碼（${whoName()}）</div><section class="fcard">${chipCtl()}`;
+  if(!r) return INST? b+chipWait()+'</section>' : '';
+  const row=x=>`<a class="chip" href="#/s/${x.c}">${esc(nameOf(x.c))} ${yiS(x.sum)}</a>`, ups=r.st.filter(x=>x.sum>5e6).slice(0,4), dns=r.st.filter(x=>x.sum<-5e6).slice(-4).reverse();
+  const w=S.cn>1?[50,30,20]:[60,40];
+  b+=`<div class="fnow"><b>#${r.rank}</b><small>／${r.of}</small>分數 ${r.score} ${badgeOf(chipDelta(g.id))} <span class="ctags" style="display:inline-flex">${r.tag?`<span class="ctag ${r.tag[1]}">${r.tag[0]}</span>`:''}${bigTag(r)}</span></div>
+    <table class="tb"><tr><th>項目</th><th>數值</th><th>得分</th></tr>
+    <tr><td>買超強度</td><td>${pctSpan(r.str)}（${yiS(r.sum)}）</td><td>${Math.round(r.a*w[0])}／${w[0]}</td></tr>
+    <tr><td>買超廣度</td><td>${r.buy}／${r.n} 檔</td><td>${Math.round(r.b*w[1])}／${w[1]}</td></tr>
+    ${S.cn>1?`<tr><td>連續性</td><td>${r.days}／${S.cn} 天</td><td>${Math.round(r.c*20)}／20</td></tr>`:''}</table>
+    ${ups.length?`<div class="bigl"><small>買超最多</small><div class="chips">${ups.map(row).join('')}</div></div>`:''}${dns.length?`<div class="bigl"><small>賣超最多</small><div class="chips">${dns.map(row).join('')}</div></div>`:''}
+    <p class="note" style="margin:8px 0 0;padding:0">${md(c.ds[c.ds.length-1])}～${md(c.ds[0])}。買超強度＝買超金額（張數×收盤價估算）÷ 族群成交額。</p></section>`;
+  return b;
+}
+function chipLine(g){ const c=calcChip(layerOf(g.id),0), r=c&&c.rows.find(x=>x.g.id===g.id);
+  return r?`<p class="bigline">籌碼 <b>#${r.rank}</b>／${r.of}　近 ${S.cn} 日${whoName()}買超占比 ${pctSpan(r.str)}　${r.tag?`<span class="ctag ${r.tag[1]}">${r.tag[0]}</span>`:''}</p>`:''; }
+
 /* ========= 個股頁 ========= */
 function openStock(e,code){ if(e.target.closest('a,button,select,input')) return; location.hash='#/s/'+code; }
 let FUND=null, INST=null, extraFor='';
@@ -812,10 +891,30 @@ async function ensureExtra(){
   if(!latest() || extraFor===latest()+S.updated) return;
   extraFor=latest()+S.updated;
   const get=async p=>{ try{ return await loadJSON(p); }catch(e){ return null; } };
-  [FUND,INST]=await Promise.all([get('data/fund.json'),get('data/inst.json')]);
+  [FUND]=await Promise.all([get('data/fund.json'),ensureInst()]);
   if(route().startsWith('/s/')) render();
 }
 function toggleWatch(code){ const on=S.watch.includes(code); S.watch=on?S.watch.filter(c=>c!==code):[code,...S.watch]; LS.set('watch',S.watch); toast(on?'已移除自選':'已加入自選'); render(true); }
+/* 三大法人：讀最近 12 天，一天一檔；兩個市場都有的日子不會再變，交給瀏覽器快取 */
+let instFor='', instJob=null;
+function ensureInst(){
+  const key=latest()+S.updated; if(!latest()) return Promise.resolve();
+  if(instFor!==key){ instFor=key; instJob=loadInst(); }
+  return instJob;
+}
+async function loadInst(){
+  let j; try{ j=await loadJSON('data/inst.json'); }catch(e){ return; }
+  const d=j.d||{}, have=j.have||{};
+  const get=async(u,full)=>{ try{ const r=await fetch(full?u:u+'?t='+Date.now(),{cache:full?'force-cache':'no-store'}); return r.ok?await r.json():null; }catch(e){ return null; } };
+  await Promise.all(Object.keys(have).sort().reverse().slice(0,12).map(async x=>{
+    const full=have[x].length>1;
+    if(!d[x]) d[x]=await get('data/inst/'+x+'.json',full);
+    if(!d[x]) delete have[x];
+    if(!DAYS[x] && S.dates.includes(x)){ const y=await get('data/'+x+'.json',true); if(y) DAYS[x]=y; }
+  }));
+  INST={have,d}; memo={};
+  const r=route(); if(r==='/'||r==='/follow'||r.startsWith('/g/')) render();
+}
 /* 由舊到新的每日收盤，附 5 日與 20 日均價 */
 function stockSeries(code){
   const a=S.dates.filter(d=>DAYS[d]).reverse().map(d=>({d,...(q(code,d)||{}),tx:DAYS[d].taiex&&DAYS[d].taiex.c})).filter(p=>p.p!=null);

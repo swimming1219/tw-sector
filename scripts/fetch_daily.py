@@ -27,7 +27,8 @@ TPEX_STOCKS = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quo
 TPEX_BACKUP = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_quotes"  # 備用來源
 TPEX_WEB = "https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes"   # 上櫃指定日期收盤行情（回補歷史用）
 KEEP_DAYS = 250  # 約一年
-INST_DAYS = 10   # 三大法人保留的交易日數
+INST_DAYS = 60   # 三大法人保留的交易日數
+INST_PER_RUN = 15  # 平常每次執行最多補幾天法人資料（回補欄位填大於 5 的數字時不限）
 REV_MONTHS = 6   # 月營收保留的月數
 HOLD_WEEKS = 52  # 股權分散表保留的週數
 HSUM_WEEKS = 13  # 族群大戶增減用的摘要週數
@@ -454,23 +455,28 @@ def inst_tpex(ymd):
 
 
 def update_inst():
-    """三大法人買賣超（張）→ data/inst.json，保留最近 INST_DAYS 個交易日，缺的自動補。"""
-    inst = load_json("inst.json", {"d": {}, "have": {}})
+    """三大法人買賣超（張）→ data/inst/<日期>.json，data/inst.json 記錄哪些日期已有。缺的自動補。"""
+    inst = load_json("inst.json", {"have": {}})
+    os.makedirs(os.path.join(DATA, "inst"), exist_ok=True)
+    for d, v in inst.pop("d", {}).items():  # 舊版是全部放在一個檔案，轉成一天一檔
+        save_json(f"inst/{d}.json", v)
     days = list_days()[:INST_DAYS]
-    inst["d"] = {k: v for k, v in inst["d"].items() if k in days}
-    inst["have"] = {k: v for k, v in inst["have"].items() if k in days}
+    have = {k: v for k, v in inst["have"].items() if k in days and os.path.exists(os.path.join(DATA, "inst", f"{k}.json"))}
+    for fn in os.listdir(os.path.join(DATA, "inst")):
+        if fn[:8] not in have:
+            os.remove(os.path.join(DATA, "inst", fn))
+    n = os.environ.get("BACKFILL_DAYS", "").strip()
+    cap = INST_DAYS if n.isdigit() and int(n) > 5 else INST_PER_RUN
     for mk, fn, label in (("t", inst_twse, "上市"), ("o", inst_tpex, "上櫃")):
         fails = 0
-        for ymd in days:
-            if mk in inst["have"].get(ymd, ""):
-                continue
+        for ymd in [d for d in days if mk not in have.get(d, "")][:cap]:
             time.sleep(PAUSE)
             try:
                 rows = fn(ymd)
             except Exception as e:
                 print(f"三大法人 {label} {ymd} 失敗：{e}")
                 fails += 1
-                if fails >= 2:
+                if fails >= 3:
                     break
                 continue
             if not rows:
@@ -481,14 +487,17 @@ def update_inst():
             if good < len(rows) * 0.95:
                 print(f"三大法人 {label} {ymd} 欄位對不上（{good}/{len(rows)}），不寫入")
                 break
-            day = inst["d"].setdefault(ymd, {})
+            day = load_json(f"inst/{ymd}.json", {}) if ymd in have else {}
             for code, a, b, c, _ in rows:
                 v = [round(x / 1000) for x in (a, b, c)]
                 if CODE_RE.match(code) and any(v):
                     day[code] = v
-            inst["have"][ymd] = inst["have"].get(ymd, "") + mk
+            save_json(f"inst/{ymd}.json", day)
+            have[ymd] = have.get(ymd, "") + mk
             print(f"三大法人 {label} {ymd}：{len(rows)} 筆")
-    save_json("inst.json", inst)
+    save_json("inst.json", {"have": have})
+    full = sum(1 for v in have.values() if len(v) == 2)
+    print(f"三大法人：目前共 {full} 個交易日（目標 {len(days)}）")
 
 
 def parse_tdcc(text):
