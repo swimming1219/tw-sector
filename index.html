@@ -100,7 +100,9 @@ a.li{color:inherit}
 .trend .tl.h0{stroke:#2f5f9e} .trend .tl.h1{stroke:#d68a2e} .trend .tl.h2{stroke:#6b7280} .trend .td.h0{fill:#2f5f9e} .trend .td.h1{fill:#d68a2e} .trend .td.h2{fill:#6b7280}
 .bigl{margin-top:10px} .bigl small,.bigline{font-size:12px;color:var(--sub)} .bigline{margin:10px 0 0;padding-top:8px;border-top:1px solid #f0ece4}
 .ctags{display:flex;flex-wrap:wrap;gap:4px;margin-top:5px;padding-right:26px;min-height:18px} .ctag{font-size:11px;font-weight:600;padding:1px 6px;border-radius:6px;background:#f1ede4;color:#4b5563;white-space:nowrap} .ctag.r{background:#fbe9e7;color:var(--up)} .ctag.n{background:#e8eef6;color:var(--navy)} .ctag.w{background:#fff0d9;color:#8a5a12}
-.li.ih{font-size:11px;color:var(--sub);padding:7px 12px} .ic3{width:56px;text-align:right;font-size:13px;font-variant-numeric:tabular-nums} .ic3.b{font-weight:700;font-size:15px}
+.insl .sub{white-space:normal}
+.rkc{width:34px;flex:none;text-align:center;font-size:11px} .rkc b{display:block;font-family:var(--serif);font-size:16px;color:var(--navy)} .rk{font-size:10px;font-weight:600;color:var(--sub);white-space:nowrap} .rk.up{color:var(--up)} .rk.down{color:var(--down)} .rk.n{color:var(--navy)}
+.li.ih{font-size:11px;color:var(--sub);padding:7px 12px} .ic3{width:50px;text-align:right;font-size:13px;font-variant-numeric:tabular-nums} .ic3.b{font-weight:700;font-size:15px}
 .stats{display:grid;grid-template-columns:repeat(5,auto);justify-content:space-between;margin-top:8px;font-size:13px;font-weight:600}
 .stats small{display:block;font-size:11px;font-weight:400;color:var(--sub)}
 .sum{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:4px 0 12px}
@@ -352,7 +354,7 @@ const S = {
   follow: LS.get('follow', []), range: LS.get('range', 20), tmode: LS.get('tmode','rank'),
   hb: LS.get('hb',400), hs: LS.get('hs',40), hm: LS.get('hm','pct'),
   cn: LS.get('cn',5), cw: LS.get('cw','all'),
-  iv: LS.get('iv','top'), ip: LS.get('ip','all'), is: LS.get('is','all'), iall:false, ib:{},
+  iwk: LS.get('iwk',4), iv: LS.get('iv','top'), ip: LS.get('ip','all'), is: LS.get('is','all'), iall:false, ib:{},
   dates: cachedDay ? [cachedDay.date] : [],
   updated: '',
   loading:false, err:'', lastFetch:0, ver:0,
@@ -475,7 +477,7 @@ async function ensureHist(n){
   const get=async d=>{ try{ const r=await fetch('data/'+d+'.json',{cache:'force-cache'}); if(r.ok) DAYS[d]=await r.json(); }catch(e){} };
   for(let i=0;i<need.length;i+=6) await Promise.all(need.slice(i,i+6).map(get));
   histBusy=false;
-  const r=route(); if(r==='/follow'||r.startsWith('/g/')||r.startsWith('/s/')) render();
+  const r=route(); if(r==='/'||r==='/follow'||r.startsWith('/g/')||r.startsWith('/s/')) render();
 }
 document.addEventListener('visibilitychange',()=>{
   if(!document.hidden && Date.now()-S.lastFetch > 20*60000) refresh(false);
@@ -552,7 +554,7 @@ function homeBody(){
   if(kw) return searchBody(kw);
   let body='';
   const chip=S.sort==='chip'; let cc=null, list;
-  if(chip){ ensureInst(); ensureHsum(); cc=calcChip(S.layer,0); body+=chipCtl(); if(!cc) return body+chipWait(); list=cc.rows.map((r,i)=>[r,i]); }
+  if(chip){ ensureInst(); ensureHsum(); if(insMode()){ ensureIns(); ensureHist(26); } cc=calcChip(S.layer,0); body+=chipCtl(); if(!cc) return body+chipWait(); list=cc.rows.map((r,i)=>[r,i]); }
   else { const calc=calcGroups(); list=(S.sort==='heat'? calc.heat : calc.avg).map((r,i)=>[r,i]); } // 保留總排名
   if(S.layer==='theme'){
     const cats=['全部',...CATS]; if(S.groups.some(g=>!CATS.includes(g.cat))) cats.push('自訂');
@@ -563,6 +565,7 @@ function homeBody(){
   const shown = S.showAll? list : list.slice(0,PAGE);
   body += '<div class="grid">' + shown.map(([r,i])=>chip?chipCard(r):cardHtml(r,i)).join('') + '</div>';
   if(list.length>shown.length) body+=`<button class="btn ghost more" onclick="S.showAll=true;render(true)">顯示全部 ${list.length} 個族群</button>`;
+  if(chip&&insMode()) return body+`<p class="note" style="margin-top:14px">集保結算日 ${md(cc.ds[0])}，${S.iwk>1?`近 ${S.iwk} 週`:'本週'}。內部大戶＝不是三大法人的大戶（推估值），每週更新一次。平均買超＝成分股買超占集保比例的平均，單檔單週以 ±3% 為限，避免有人跨過 400 張門檻就整筆灌進來。右上大數字為籌碼分數：${S.iwk>1?'買超強度 50＋買超廣度 30＋連續性 20':'買超強度 60＋買超廣度 40'}，各項依在所有族群中的排名換算。「法人同買／反向」只供對照，不計分。大型權值股為主的族群參考價值較低；權重尚未經過驗證。</p>`;
   if(chip) return body+`<p class="note" style="margin-top:14px">法人資料截至 ${md(cc.ds[0])}，計算 ${whoName()} 近 ${S.cn} 日買賣超，不含自營商。右上大數字為籌碼分數：${S.cn>1?'買超強度 50＋買超廣度 30＋連續性 20':'買超強度 60＋買超廣度 40'}，各項依在所有族群中的排名換算。<br>「籌碼強」是分數前 30%；「也在漲」是同期漲幅前 30%，「漲幅落後」是後 50%；「大戶」是集保每週資料，只供對照，不計分。權重尚未經過驗證，僅供參考。</p>`;
   body += `<p class="note" style="margin-top:14px">右上大數字為熱度分數（平均漲幅 40＋上漲比例 20＋漲停比例 20＋成交額排名 20）。▲▼ 為與前一個交易日相比的名次變化。</p>`;
   return body;
@@ -692,7 +695,7 @@ function trendStats(ser){
 }
 function bigLine(g){ const b=groupBig(g); return b?`<p class="bigline">大戶本週 ${ppSpan(b.w1)}　近 4 週 ${ppSpan(b.w4)} 百分點　<span class="up">${b.up}</span> 檔加碼／<span class="down">${b.dn}</span> 檔減碼</p>`:''; }
 function renderFollow(){
-  ensureHist(S.range); ensureHsum(); ensureInst();
+  ensureHist(S.range); ensureHsum(); ensureInst(); ensureIns();
   let body = S.err? `<div class="err">${esc(S.err)}</div>`:'';
   const opt=g=>S.follow.includes(g.id)?'':`<option value="${esc(g.id)}">${esc(g.name)}</option>`;
   const cats=[...CATS,...(S.groups.some(g=>!CATS.includes(g.cat))?['自訂']:[])];
@@ -731,7 +734,7 @@ function renderGroup(id){
   }
   const ser=series(id,S.range);
   if(ser.length) body += trendCtl()+`<section class="fcard">${trendSvg(ser,140)}${trendStats(ser)}</section>`;
-  ensureHsum(); ensureInst(); body += chipGroupHtml(g)+groupBigHtml(g);
+  ensureHsum(); ensureInst(); ensureIns(); body += chipGroupHtml(g)+groupBigHtml(g);
   body += `<div class="sec">成分股</div><div class="list">${codes.map(c=>stockRow(c)).join('')}</div>`;
   body += `<p class="note" style="margin-top:12px">名次圖的淺線是每日名次，深線是 5 日平均。${g.ind?'官方產業分類，自動涵蓋所有上市櫃股票，不需編輯。':'成分股可在「設定 → 編輯族群」調整。'}</p>`;
   $app.innerHTML = header(esc(g.name), back) + `<main>${body}</main>`;
@@ -817,7 +820,27 @@ function groupBigHtml(g){
    只算外資＋投信（不含自營商）。分數＝買超強度 50＋買超廣度 30＋連續性 20，各項用「在所有族群裡的百分位」換算；
    期間只有 1 日時沒有連續性，改為強度 60＋廣度 40 */
 const instDates=()=>INST? S.dates.filter(d=>(INST.have[d]||'').length>1&&INST.d[d]&&DAYS[d]) : [];
+/* 內部大戶的族群排名：成分股每週買超占集保比例取平均，單檔單週以 ±3% 為限，避免跨門檻造成的暴衝 */
+function calcIns(layer, back){
+  const n=S.iwk; if(!INS||INS.dates.length<back+n) return null;
+  const end=INS.dates[back], start=INS.dates[back+n], win=start?S.dates.filter(d=>d>start&&d<=end):[], ok=win.length>0&&win.every(d=>DAYS[d]);
+  const key=['ins',insFor,end,S.ver,layer,n,ok].join('|'); if(memo[key]) return memo[key];
+  const cache={}, clip=x=>Math.max(-3,Math.min(3,x));
+  const stock=c=>{ if(c in cache) return cache[c]; const v=INS.m[c], x=q(c); if(!v||!v[0]||!x) return cache[c]=null;
+    const w=v[x.p>=50?2:3].slice(back,back+n); if(w.some(y=>y==null)) return cache[c]=null;
+    const by=w.map(y=>clip(y/v[0]*100)); return cache[c]={c,by,sum:by.reduce((a,y)=>a+y,0),inst:v[4].slice(back,back+n).reduce((a,y)=>a+(y||0),0)*1000*x.p}; };
+  const rows=[];
+  for(const g of (layer==='ind'?industryGroups():S.groups)){
+    const st=g.stocks.map(stock).filter(Boolean); if(!st.length) continue;
+    const str=st.reduce((a,x)=>a+x.sum,0)/st.length; let days=0; for(let i=0;i<n;i++) if(st.reduce((a,x)=>a+x.by[i],0)>0) days++;
+    let ret=null; if(ok){ let cum=1; for(const d of win){ const a=st.map(x=>DAYS[d].s[x.c]).filter(Boolean); if(a.length) cum*=1+a.reduce((t,x)=>t+x[2],0)/a.length/100; } ret=(cum-1)*100; }
+    rows.push({g,n:st.length,sum:str,str,buy:st.filter(x=>x.sum>0).length,days,ret,inst:st.reduce((a,x)=>a+x.inst,0),st:st.slice().sort((a,b)=>b.sum-a.sum),ins:true});
+  }
+  return memo[key]=scoreRows(rows,n,[end,start||end]);
+}
+const insMode=()=>S.cw==='in', spanN=()=>insMode()?S.iwk:S.cn;
 function calcChip(layer, back){
+  if(insMode()) return calcIns(layer,back);
   const all=instDates(), n=S.cn, ds=all.slice(back,back+n); if(ds.length<n) return null;
   const key=['chip',ds[0],S.ver,layer,n,S.cw].join('|'); if(memo[key]) return memo[key];
   const net=v=>S.cw==='f'?v[0]:S.cw==='t'?v[1]:v[0]+v[1], cache={};
@@ -834,59 +857,63 @@ function calcChip(layer, back){
     const sorted=st.slice().sort((a,b)=>b.sum-a.sum);
     rows.push({g,n:st.length,sum,str:sum/amt*100,buy:st.filter(x=>x.sum>0).length,days,ret:(cum-1)*100,st:sorted});
   }
+  return memo[key]=scoreRows(rows,n,ds);
+}
+function scoreRows(rows,n,ds){
   const pr=f=>{ const v=rows.map(f), m=v.length-1; return x=>m?(v.filter(y=>y<x).length+(v.filter(y=>y===x).length-1)/2)/m:1; };
   const ps=pr(r=>r.str), pb=pr(r=>r.buy/r.n), pd=pr(r=>r.days), pp=pr(r=>r.ret);
   for(const r of rows){
     r.a=ps(r.str); r.b=pb(r.buy/r.n); r.c=pd(r.days);
     r.raw= n>1? r.a*50+r.b*30+r.c*20 : r.a*60+r.b*40; r.score=Math.round(r.raw);
-    r.pp=pp(r.ret);
+    r.pp=r.ret==null?null:pp(r.ret);
   }
   rows.sort((x,y)=>y.raw-x.raw||y.str-x.str);
   rows.forEach((r,i)=>{ const top=i<rows.length*.3, bot=i>=rows.length*.7;
     r.rank=i+1; r.of=rows.length;
-    r.tag= top&&r.str>0&&r.pp>=.7?['籌碼強・也在漲','r'] : top&&r.str>0&&r.pp<.5?['籌碼強・漲幅落後','n'] : bot&&r.str<0&&r.pp>=.7?['在漲・但法人賣','w'] : null; });
-  return memo[key]={rows,ds};
+    r.tag= r.pp==null?null : top&&r.str>0&&r.pp>=.7?['籌碼強・也在漲','r'] : top&&r.str>0&&r.pp<.5?['籌碼強・漲幅落後','n'] : bot&&r.str<0&&r.pp>=.7?[r.ins?'在漲・但大戶賣':'在漲・但法人賣','w'] : null; });
+  return {rows,ds};
 }
 function chipDelta(id){ const l=layerOf(id), a=calcChip(l,0), b=calcChip(l,1); if(!a||!b) return null;
   const x=a.rows.find(r=>r.g.id===id), y=b.rows.find(r=>r.g.id===id); return x&&y?y.rank-x.rank:null; }
 const yiS=v=>`<span class="${cls(v)}">${v>0?'+':''}${(v/1e8).toFixed(Math.abs(v)>=1e10?0:1)} 億</span>`;
 const badgeOf=d=>d>0?`<span class="badge r">▲${d}</span>`:d<0?`<span class="badge g">▼${-d}</span>`:'';
-function bigTag(r){ const b=groupBig(r.g); if(!b||Math.abs(b.w1)<.05) return ''; return Math.sign(b.w1)===Math.sign(r.str)?`<span class="ctag">大戶同步${b.w1>0?'加碼':'減碼'}</span>`:'<span class="ctag">大戶反向</span>'; }
+function bigTag(r){ if(r.ins) return Math.abs(r.inst)<1e7?'':`<span class="ctag">${Math.sign(r.inst)===Math.sign(r.str)?(r.inst>0?'法人同買':'法人同賣'):'法人反向'}</span>`;
+  const b=groupBig(r.g); if(!b||Math.abs(b.w1)<.05) return ''; return Math.sign(b.w1)===Math.sign(r.str)?`<span class="ctag">大戶同步${b.w1>0?'加碼':'減碼'}</span>`:'<span class="ctag">大戶反向</span>'; }
 function setC(k,v){ S[k]=v; LS.set(k,v); render(true); }
-function chipCtl(){ const on=(a,b)=>a===b?'on':'';
-  return `<div class="row" style="gap:8px;margin-bottom:10px"><div class="seg" style="flex:1;margin:0">${[1,5,10].map(n=>`<button class="${on(S.cn,n)}" onclick="setC('cn',${n})">${n}日</button>`).join('')}</div>
-    <div class="seg" style="flex:1.3;margin:0">${[['all','合計'],['f','外資'],['t','投信']].map(([k,l])=>`<button class="${on(S.cw,k)}" onclick="setC('cw','${k}')">${l}</button>`).join('')}</div></div>`; }
-const whoName=()=>({all:'外資＋投信',f:'外資',t:'投信'})[S.cw];
+function chipCtl(){ const on=(a,b)=>a===b?'on':'', im=insMode();
+  return `<div class="row" style="gap:8px;margin-bottom:10px"><div class="seg" style="flex:2;margin:0">${[['all','法人合計'],['f','外資'],['t','投信'],['in','內部大戶']].map(([k,l])=>`<button class="${on(S.cw,k)}" onclick="setC('cw','${k}')">${l}</button>`).join('')}</div>
+    <div class="seg" style="flex:1.1;margin:0">${(im?[[1,'本週'],[4,'近4週']]:[[1,'1日'],[5,'5日'],[10,'10日']]).map(([n,l])=>`<button class="${on(im?S.iwk:S.cn,n)}" onclick="setC('${im?'iwk':'cn'}',${n})">${l}</button>`).join('')}</div></div>`; }
+const whoName=()=>({all:'外資＋投信',f:'外資',t:'投信',in:'內部大戶'})[S.cw];
 function chipCard(r){
   const tone=r.str<0?'cold':r.score>=70?'hot':'mid', z=r.st[0];
   return `<a class="card ${tone}" href="#/g/${encodeURIComponent(r.g.id)}">
     <div><span class="rank">#${r.rank}</span>${badgeOf(chipDelta(r.g.id))}</div><div class="score">${r.score}</div>
     <div class="gname">${esc(r.g.name)}</div>
-    <div class="avg ${cls(r.str)}">買超占比 ${fmtPct(r.str)}</div>
-    <div class="meta">金額 ${yiS(r.sum)}</div>
-    <div class="meta">買超 ${r.buy}/${r.n} 檔${S.cn>1?` · ${r.days}/${S.cn} 天`:''}</div>
-    <div class="meta">同期漲幅 <span class="${cls(r.ret)}">${fmtPct(r.ret)}</span></div>
+    <div class="avg ${cls(r.str)}">${r.ins?'平均買超':'買超占比'} ${fmtPct(r.str)}</div>
+    ${r.ins?'':`<div class="meta">金額 ${yiS(r.sum)}</div>`}
+    <div class="meta">買超 ${r.buy}/${r.n} 檔${spanN()>1?` · ${r.days}/${spanN()} ${r.ins?'週':'天'}`:''}</div>
+    <div class="meta">同期漲幅 ${pctSpan(r.ret)}</div>
     <div class="meta">${z.sum>0?`買最多 ${esc(nameOf(z.c))}`:'沒有個股買超'}</div>
     <div class="ctags">${r.tag?`<span class="ctag ${r.tag[1]}">${r.tag[0]}</span>`:''}${bigTag(r)}</div>${starBtn(r.g.id)}</a>`;
 }
-function chipWait(){ const k=instDates().length; return `<div class="empty">${INST?`法人資料目前有 ${k} 個交易日，還不夠算 ${S.cn} 日排名`:'法人資料讀取中，或尚未抓取'}</div>`; }
+function chipWait(){ if(insMode()) return `<div class="empty">${INS?`內部大戶資料目前有 ${INS.dates.length} 週，還不夠算${S.iwk>1?`近 ${S.iwk} 週`:'本週'}排名`:'內部大戶資料讀取中，或尚未產生'}</div>`; const k=instDates().length; return `<div class="empty">${INST?`法人資料目前有 ${k} 個交易日，還不夠算 ${S.cn} 日排名`:'法人資料讀取中，或尚未抓取'}</div>`; }
 function chipGroupHtml(g){
   const c=calcChip(layerOf(g.id),0), r=c&&c.rows.find(x=>x.g.id===g.id);
-  let b=`<div class="sec">法人籌碼（${whoName()}）</div><section class="fcard">${chipCtl()}`;
-  if(!r) return INST? b+chipWait()+'</section>' : '';
-  const row=x=>`<a class="chip" href="#/s/${x.c}">${esc(nameOf(x.c))} ${yiS(x.sum)}</a>`, ups=r.st.filter(x=>x.sum>5e6).slice(0,4), dns=r.st.filter(x=>x.sum<-5e6).slice(-4).reverse();
-  const w=S.cn>1?[50,30,20]:[60,40];
+  let b=`<div class="sec">籌碼排名（${whoName()}）</div><section class="fcard">${chipCtl()}`;
+  if(!r) return INST||INS? b+chipWait()+'</section>' : '';
+  const im=r.ins, N=spanN(), eps=im?.005:5e6, row=x=>`<a class="chip" href="#/s/${x.c}">${esc(nameOf(x.c))} ${im?pctSpan(x.sum):yiS(x.sum)}</a>`, ups=r.st.filter(x=>x.sum>eps).slice(0,4), dns=r.st.filter(x=>x.sum<-eps).slice(-4).reverse();
+  const w=N>1?[50,30,20]:[60,40];
   b+=`<div class="fnow"><b>#${r.rank}</b><small>／${r.of}</small>分數 ${r.score} ${badgeOf(chipDelta(g.id))} <span class="ctags" style="display:inline-flex">${r.tag?`<span class="ctag ${r.tag[1]}">${r.tag[0]}</span>`:''}${bigTag(r)}</span></div>
     <table class="tb"><tr><th>項目</th><th>數值</th><th>得分</th></tr>
-    <tr><td>買超強度</td><td>${pctSpan(r.str)}（${yiS(r.sum)}）</td><td>${Math.round(r.a*w[0])}／${w[0]}</td></tr>
+    <tr><td>買超強度</td><td>${pctSpan(r.str)}${im?'':`（${yiS(r.sum)}）`}</td><td>${Math.round(r.a*w[0])}／${w[0]}</td></tr>
     <tr><td>買超廣度</td><td>${r.buy}／${r.n} 檔</td><td>${Math.round(r.b*w[1])}／${w[1]}</td></tr>
-    ${S.cn>1?`<tr><td>連續性</td><td>${r.days}／${S.cn} 天</td><td>${Math.round(r.c*20)}／20</td></tr>`:''}</table>
+    ${N>1?`<tr><td>連續性</td><td>${r.days}／${N} ${im?'週':'天'}</td><td>${Math.round(r.c*20)}／20</td></tr>`:''}</table>
     ${ups.length?`<div class="bigl"><small>買超最多</small><div class="chips">${ups.map(row).join('')}</div></div>`:''}${dns.length?`<div class="bigl"><small>賣超最多</small><div class="chips">${dns.map(row).join('')}</div></div>`:''}
-    <p class="note" style="margin:8px 0 0;padding:0">${md(c.ds[c.ds.length-1])}～${md(c.ds[0])}。買超強度＝買超金額（張數×收盤價估算）÷ 族群成交額。</p></section>`;
+    <p class="note" style="margin:8px 0 0;padding:0">${md(c.ds[c.ds.length-1])}～${md(c.ds[0])}。${im?'買超強度＝成分股內部大戶買超占集保比例的平均，單檔單週以 ±3% 為限。':'買超強度＝買超金額（張數×收盤價估算）÷ 族群成交額。'}</p></section>`;
   return b;
 }
 function chipLine(g){ const c=calcChip(layerOf(g.id),0), r=c&&c.rows.find(x=>x.g.id===g.id);
-  return r?`<p class="bigline">籌碼 <b>#${r.rank}</b>／${r.of}　近 ${S.cn} 日${whoName()}買超占比 ${pctSpan(r.str)}　${r.tag?`<span class="ctag ${r.tag[1]}">${r.tag[0]}</span>`:''}</p>`:''; }
+  return r?`<p class="bigline">籌碼 <b>#${r.rank}</b>／${r.of}　${r.ins?(S.iwk>1?`近 ${S.iwk} 週內部大戶平均買超`:'本週內部大戶平均買超'):`近 ${S.cn} 日${whoName()}買超占比`} ${pctSpan(r.str)}　${r.tag?`<span class="ctag ${r.tag[1]}">${r.tag[0]}</span>`:''}</p>`:''; }
 
 /* ========= 內部大戶（非法人大戶）=========
    大戶張數增減 − Z%×同期三大法人買賣超；股價 50 元以上看 400 張，以下看 1000 張 */
@@ -894,7 +921,7 @@ let INS=null, insFor='';
 async function ensureIns(){
   if(!latest() || insFor===latest()+S.updated) return; insFor=latest()+S.updated;
   try{ INS=await loadJSON('data/ins.json'); }catch(e){ INS={dates:[],m:{}}; }
-  const r=route(); if(r==='/ins'||r.startsWith('/s/')) render();
+  const r=route(); if(r==='/'||r==='/ins'||r==='/follow'||r.startsWith('/s/')||r.startsWith('/g/')) render();
 }
 const insLots=code=>((q(code)||{}).p||0)>=50?400:1000;
 function insCalc(code, lots){
@@ -906,6 +933,7 @@ function insCalc(code, lots){
   return {code,tot:v[0],vol:v[1],n,pct,inst:v[4],run,ser,high,sum4:pct.slice(0,4).reduce((a,x)=>a+(x||0),0)};
 }
 function setI(k,v){ S[k]=v; LS.set(k,v); S.iall=false; render(true); }
+const hasPrevNote=()=>S.iv==='top'||S.iv==='sell'?'▲▼ 是和上週同一份清單比的名次變化，「新進」代表上週不在清單內。':'';
 function renderIns(){
   ensureIns(); ensureHist(10);
   const on=(a,b)=>a===b?'on':'', seg=(k,o,f)=>`<div class="seg" style="flex:${f||1};margin:0">${o.map(([v,l])=>`<button class="${on(S[k],v)}" onclick="setI('${k}','${v}')">${l}</button>`).join('')}</div>`;
@@ -919,16 +947,20 @@ function renderIns(){
     let L=Object.keys(INS.m).filter(c=>q(c)&&(!scope||scope.has(c))).map(c=>insCalc(c)).filter(r=>r&&r.pct[0]!=null&&(scope||r.vol>=1000));
     if(S.ip!=='all') L=L.filter(r=>(q(r.code).p>=50)===(S.ip==='hi'));
     const V={top:[r=>r.pct[0]>0,(x,y)=>y.pct[0]-x.pct[0]], run:[r=>r.run>=2,(x,y)=>y.run-x.run||y.sum4-x.sum4], high:[r=>r.high,(x,y)=>y.pct[0]-x.pct[0]], sell:[r=>r.pct[0]<0,(x,y)=>x.pct[0]-y.pct[0]]}[S.iv];
+    // 上週名次：同一批股票用前 1 週的數字排
+    const prev={}; if(S.iv==='top'||S.iv==='sell'){ const sg=S.iv==='top'?1:-1; L.filter(r=>r.pct[1]!=null&&r.pct[1]*sg>0).sort((x,y)=>(y.pct[1]-x.pct[1])*sg).forEach((r,i)=>{ prev[r.code]=i+1; }); }
+    const hasPrev=INS.dates.length>1&&(S.iv==='top'||S.iv==='sell');
     L=L.filter(V[0]).sort(V[1]);
+    const mv=(c,i)=>!hasPrev?'':prev[c]==null?'<span class="rk n">新進</span>':prev[c]===i+1?'<span class="rk">－</span>':prev[c]>i+1?`<span class="rk up">▲${prev[c]-i-1}</span>`:`<span class="rk down">▼${i+1-prev[c]}</span>`;
     const c=v=>v==null?'<span class="flat">—</span>':`<span class="${cls(+v.toFixed(2))}">${v>0?'+':''}${v.toFixed(2)}</span>`;
     b+=`<p class="note" style="margin:0 0 8px">集保結算日 ${md(INS.dates[0])}，數字為占集保張數的 %，共 ${L.length} 檔</p>`;
-    b+= L.length? `<div class="list"><div class="li ih"><div class="nm">標的</div><div class="ic3">本週</div><div class="ic3">前 1 週</div><div class="ic3">前 2 週</div></div>${L.slice(0,S.iall?200:30).map(r=>{ const x=q(r.code), th=groupsOf(r.code)[0];
-      return `<div class="li" onclick="openStock(event,'${r.code}')"><div class="nm"><div><a href="#/s/${r.code}">${esc(x.n)}</a><span class="code">${r.code}</span></div>
+    b+= L.length? `<div class="list insl"><div class="li ih"><div class="rkc">名次</div><div class="nm">標的</div><div class="ic3">本週</div><div class="ic3">前 1 週</div><div class="ic3">前 2 週</div></div>${L.slice(0,S.iall?200:30).map((r,i)=>{ const x=q(r.code), th=groupsOf(r.code)[0];
+      return `<div class="li" onclick="openStock(event,'${r.code}')"><div class="rkc"><b>${i+1}</b>${mv(r.code,i)}</div><div class="nm"><div><a href="#/s/${r.code}">${esc(x.n)}</a><span class="code">${r.code}</span></div>
         <div class="sub">${fmtPx(x.p)} <span class="${cls(x.pct)}">${fmtPct(x.pct)}</span> · ${esc(th?th.name:indOf(r.code))}</div>
         <div class="ctags" style="min-height:0;margin-top:3px;padding:0">${r.high?`<span class="ctag r">創 ${r.ser.length} 週高</span>`:''}${r.run>=2?`<span class="ctag n">連買 ${r.run} 週</span>`:''}${Math.abs(r.inst[0])>=1?`<span class="ctag">法人 ${r.inst[0]>0?'+':''}${r.inst[0].toLocaleString()} 張</span>`:''}</div></div>
         <div class="ic3 b">${c(r.pct[0])}</div><div class="ic3">${c(r.pct[1])}</div><div class="ic3">${c(r.pct[2])}</div></div>`; }).join('')}</div>${L.length>30&&!S.iall?`<button class="btn ghost more" onclick="S.iall=true;render(true)">顯示更多</button>`:''}`
       : `<div class="empty">沒有符合的股票</div>`;
-    b+=`<p class="note" style="margin-top:14px">內部大戶＝不是三大法人的大戶，是推估值，不等於公司內部人，也可能是庫藏股、同業或中實戶。股價 50 元以上看 400 張，以下看 1000 張。全市場清單已排除近 5 日成交量不到 1,000 張的股票。大型權值股法人占比高，這個指標不適用。僅供參考，不構成投資建議。</p>`;
+    b+=`<p class="note" style="margin-top:14px">${hasPrevNote()}內部大戶＝不是三大法人的大戶，是推估值，不等於公司內部人，也可能是庫藏股、同業或中實戶。股價 50 元以上看 400 張，以下看 1000 張。全市場清單已排除近 5 日成交量不到 1,000 張的股票。大型權值股法人占比高，這個指標不適用。僅供參考，不構成投資建議。</p>`;
   }
   $app.innerHTML=header('內部大戶')+`<main>${b}</main>`;
 }
