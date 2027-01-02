@@ -27,7 +27,7 @@ TPEX_STOCKS = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_daily_close_quo
 TPEX_BACKUP = "https://www.tpex.org.tw/openapi/v1/tpex_mainboard_quotes"  # 備用來源
 TPEX_WEB = "https://www.tpex.org.tw/www/zh-tw/afterTrading/dailyQuotes"   # 上櫃指定日期收盤行情（回補歷史用）
 KEEP_DAYS = 250  # 約一年
-INST_DAYS = 60   # 三大法人保留的交易日數
+INST_DAYS = 130  # 三大法人保留的交易日數（約半年，內部大戶要用）
 INST_PER_RUN = 15  # 平常每次執行最多補幾天法人資料（回補欄位填大於 5 的數字時不限）
 REV_MONTHS = 6   # 月營收保留的月數
 HOLD_WEEKS = 52  # 股權分散表保留的週數
@@ -501,24 +501,26 @@ def update_inst():
 
 
 def parse_tdcc(text):
-    """集保 CSV → (日期, {代號: [15 級占比%, 15 級人數]})。人數加總對不上合計的股票不收。"""
+    """集保 CSV → (日期, {代號: [15 級占比%, 15 級人數]}, {代號: [400 張以上張數, 1000 張以上張數, 集保總張數]})。
+    人數加總對不上合計的股票不收。"""
     date, tmp = "", {}
     for r in csv.reader(io.StringIO(text)):
         if len(r) < 6 or not CODE_RE.match(r[1].strip()):
             continue
         try:
-            lv, people, pct = int(r[2]), int(r[3]), float(r[5])
+            lv, people, shares, pct = int(r[2]), int(r[3]), int(r[4]), float(r[5])
         except ValueError:
             continue
         date = r[0].strip()
-        tmp.setdefault(r[1].strip(), {})[lv] = (people, pct)
-    out = {}
+        tmp.setdefault(r[1].strip(), {})[lv] = (people, pct, shares)
+    out, raw = {}, {}
     for code, L in tmp.items():
         if all(i in L for i in range(1, 16)) and 17 in L and sum(L[i][0] for i in range(1, 16)) == L[17][0]:
             out[code] = [L[i][1] for i in range(1, 16)] + [L[i][0] for i in range(1, 16)]
+            raw[code] = [round(sum(L[i][2] for i in range(12, 16)) / 1000, 1), round(L[15][2] / 1000, 1), round(L[17][2] / 1000, 1)]
     if not re.match(r"^20\d{6}$", date) or len(out) < 1000:
         raise ValueError(f"集保資料不完整（日期 {date or '無'}，{len(out)} 檔）")
-    return date, out
+    return date, out, raw
 
 
 def tdcc_archive(skip):
@@ -534,35 +536,39 @@ def tdcc_archive(skip):
                     continue
                 try:
                     with open(os.path.join(root, fn), encoding="utf-8-sig") as f:
-                        d, out = parse_tdcc(f.read())
-                    weeks[d] = out
+                        d, out, raw = parse_tdcc(f.read())
+                    weeks[d] = (out, raw)
                 except Exception as e:
                     print(f"備份檔 {fn} 略過：{e}")
     return weeks
 
 
 def update_holders():
-    """每週股權分散表 → data/h/<代號前三碼>.json（個股頁用）與 data/hsum.json（族群大戶增減用）。"""
+    """每週股權分散表 → data/h/<代號前三碼>.json（個股頁用）、data/hsum.json（族群大戶增減用）、
+    data/hraw.json（大戶張數，算內部大戶用）。"""
     idx = load_json("holders.json", {"dates": [], "imported": False})
+    hraw = load_json("hraw.json", {})
     today = datetime.now(TW)
     gap = (today - datetime.strptime(idx["dates"][0], "%Y%m%d").replace(tzinfo=TW)).days if idx["dates"] else 999
-    if idx["imported"] and gap < 6:
+    lack = set(idx["dates"]) - set(hraw)  # 舊版沒有存張數，要補
+    if idx["imported"] and gap < 6 and not lack:
         return
-    new = {}
+    got = {}
     try:
-        d, out = parse_tdcc(get(TDCC, tries=4, wait=5, text=True))
-        if d not in idx["dates"]:
-            new[d] = out
+        d, out, raw = parse_tdcc(get(TDCC, tries=4, wait=5, text=True))
+        if d not in hraw or d not in idx["dates"]:
+            got[d] = (out, raw)
     except Exception as e:
         print("集保最新一週讀取失敗：", e)
-    if not idx["imported"] or gap > 13:  # 第一次匯入歷史，或中間漏了一週以上
+    if not idx["imported"] or gap > 13 or lack - set(got):  # 第一次匯入歷史、漏了一週以上、或缺張數
         try:
-            new.update(tdcc_archive(set(idx["dates"]) | set(new)))
+            got.update(tdcc_archive((set(idx["dates"]) & set(hraw)) | set(got)))
             idx["imported"] = True
         except Exception as e:
             print("集保歷史備份讀取失敗，下次再試：", e)
-    if not new:
+    if not got:
         return
+    new = {d: v[0] for d, v in got.items()}
     dates = sorted(set(idx["dates"]) | set(new), reverse=True)[:HOLD_WEEKS]
     hdir = os.path.join(DATA, "h")
     os.makedirs(hdir, exist_ok=True)
@@ -576,6 +582,7 @@ def update_holders():
             if code not in listed:
                 continue
             shards.setdefault(code[:3], {}).setdefault(code, {})[d] = v
+        hraw[d] = {c: v for c, v in got[d][1].items() if c in listed}
     summary = {}
     for k, shard in shards.items():
         for code in list(shard):
@@ -589,7 +596,53 @@ def update_holders():
     save_json("hsum.json", {"dates": dates[:HSUM_WEEKS], "m": summary})
     idx["dates"] = dates
     save_json("holders.json", idx)
+    save_json("hraw.json", {d: hraw[d] for d in dates if d in hraw})
     print(f"股權分散表：新增 {len(new)} 週，目前共 {len(dates)} 週（{dates[-1]}～{dates[0]}），{len(summary)} 檔")
+
+
+def update_insider():
+    """內部大戶（非法人大戶）每週買賣超 → data/ins.json。
+    內部大戶增減 = 大戶張數增減 - Z% × 三大法人同期買賣超；Z = 75 + 股本/10億 - 3 × 股價/50（0～100，取整數）。
+    集保資料只含結算日前一天為止的交易，所以法人期間是「上次結算日 ～ 本次結算日前一天」。"""
+    hraw = load_json("hraw.json", {})
+    have = load_json("inst.json", {}).get("have", {})
+    weeks, days = sorted(hraw), sorted(list_days())
+    cache, res, used = {}, {}, []
+    for prev, cur in zip(weeks, weeks[1:]):
+        win = [d for d in days if prev <= d < cur]
+        if not win or days[0] > prev or any(len(have.get(d, "")) < 2 for d in win):
+            continue
+        px_day = max(d for d in days if d <= cur)
+        px = load_json(f"{px_day}.json", {}).get("s", {})
+        net = {}
+        for d in win:
+            if d not in cache:
+                cache[d] = load_json(f"inst/{d}.json", {})
+            for code, v in cache[d].items():
+                net[code] = net.get(code, 0) + sum(v)
+        used.append(cur)
+        for code, (b4, b10, tot) in hraw[cur].items():
+            p0 = hraw[prev].get(code)
+            # 集保總張數大變動（增減資、分割）時，張數增減沒有意義，不計算
+            if not p0 or not tot or not p0[2] or abs(tot / p0[2] - 1) > 0.03 or code not in px:
+                continue
+            z = min(100, max(0, round(75 + tot * 1e4 / 1e9 - 3 * px[code][1] / 50))) / 100
+            n = net.get(code, 0)
+            res.setdefault(code, {})[cur] = [round(b4 - p0[0] - z * n), round(b10 - p0[1] - z * n), n]
+    if not used:
+        print("內部大戶：法人或集保資料還不夠，先不計算")
+        return
+    used = used[::-1]
+    vol = {}  # 最近一週成交量（張），用來排除量太小的股票
+    for d in [d for d in days if d <= used[0]][-5:]:
+        for code, v in load_json(f"{d}.json", {}).get("s", {}).items():
+            vol[code] = vol.get(code, 0) + v[3] * 1e3 / v[1]
+    m = {}
+    for code, w in res.items():
+        col = lambda k: [w[d][k] if d in w else None for d in used]
+        m[code] = [round(hraw[used[0]].get(code, [0, 0, 0])[2]), round(vol.get(code, 0)), col(0), col(1), col(2)]
+    save_json("ins.json", {"dates": used, "m": m})
+    print(f"內部大戶：{len(used)} 週（{used[-1]}～{used[0]}），{len(m)} 檔")
 
 
 def main():
@@ -653,7 +706,7 @@ if __name__ == "__main__":
     n = os.environ.get("BACKFILL_DAYS", "").strip()
     if n.isdigit() and int(n) > 1:
         backfill(int(n))
-    for job in (update_fundamentals, update_inst, update_holders):
+    for job in (update_fundamentals, update_inst, update_holders, update_insider):
         try:
             job()
         except Exception as e:
